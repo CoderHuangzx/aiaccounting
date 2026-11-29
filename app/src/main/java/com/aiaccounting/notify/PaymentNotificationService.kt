@@ -105,6 +105,16 @@ class PaymentNotificationService : NotificationListenerService() {
                         note = null,
                         source = TxSource.NOTIFICATION,
                     )
+                    // 抓到就提醒一次：待确认收件箱有东西了
+                    PendingNotifier.show(
+                        context = this@PaymentNotificationService,
+                        count = repository.pendingCount(),
+                        summary = PendingNotifier.summarize(
+                            parsed.amountCents,
+                            parsed.merchant,
+                            parsed.channel.label,
+                        ),
+                    )
                 }
             }
         }

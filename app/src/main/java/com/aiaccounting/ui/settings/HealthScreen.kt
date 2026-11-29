@@ -51,6 +51,7 @@ fun HealthContent(
     onOpenAccessibility: () -> Unit,
     onOpenOverlay: () -> Unit,
     onRequestBatteryWhitelist: () -> Unit,
+    onRequestNotificationPermission: () -> Unit = {},
     onRefresh: () -> Unit,
 ) {
     Column(modifier = Modifier.fillMaxWidth()) {
@@ -126,6 +127,18 @@ fun HealthContent(
                 ok = snapshot.batteryUnrestricted,
                 onClick = onRequestBatteryWhitelist,
                 tag = "healthBattery",
+            )
+            HealthDivider()
+            HealthRow(
+                title = "App 通知权限",
+                detail = if (snapshot.notificationsAllowed) {
+                    "已开启，待确认记账会推送提醒"
+                } else {
+                    "未开启 —— 抓到记录不会有任何提示"
+                },
+                ok = snapshot.notificationsAllowed,
+                onClick = onRequestNotificationPermission,
+                tag = "healthNotifications",
             )
         }
 

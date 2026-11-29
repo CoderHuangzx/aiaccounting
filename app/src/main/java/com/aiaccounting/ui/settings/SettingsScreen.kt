@@ -95,6 +95,7 @@ fun SettingsScreen(
     health: HealthSnapshot,
     onOpenOverlayPermission: () -> Unit,
     onRequestBatteryWhitelist: () -> Unit,
+    onRequestNotificationPermission: () -> Unit = {},
     onRefreshHealth: () -> Unit,
     sourceStates: Map<AutoSource, Boolean>,
     onToggleSource: (AutoSource, Boolean) -> Unit,
@@ -186,6 +187,7 @@ fun SettingsScreen(
                     onOpenAccessibility = onOpenAccessibility,
                     onOpenOverlay = onOpenOverlayPermission,
                     onRequestBatteryWhitelist = onRequestBatteryWhitelist,
+                    onRequestNotificationPermission = onRequestNotificationPermission,
                     onRefresh = onRefreshHealth,
                 )
             }

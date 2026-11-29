@@ -15,6 +15,8 @@ data class HealthSnapshot(
     val accessibilityEnabled: Boolean,
     val overlayGranted: Boolean,
     val batteryUnrestricted: Boolean,
+    /** App 自己发通知的权限（Android 13+ 需要），关了就没有「待确认」提醒。 */
+    val notificationsAllowed: Boolean = true,
     /** 最近一次捕捉到通知的时间，null 表示从未捕捉到。 */
     val lastCaptureAt: Long?,
     /** 最近一次云备份时间，null 表示还没备份过。 */
@@ -27,6 +29,7 @@ data class HealthSnapshot(
             accessibilityEnabled,
             overlayGranted,
             batteryUnrestricted,
+            notificationsAllowed,
         ).count { !it }
 }
 
@@ -41,9 +44,19 @@ object HealthChecks {
             accessibilityEnabled = accessibilityEnabled(context),
             overlayGranted = overlayGranted(context),
             batteryUnrestricted = batteryUnrestricted(context),
+            notificationsAllowed = notificationsAllowed(context),
             lastCaptureAt = lastCaptureAt,
             lastBackupAt = lastBackupAt,
         )
+
+    /** App 自己发通知的权限（Android 13+ 是运行时权限）。 */
+    fun notificationsAllowed(context: Context): Boolean {
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.TIRAMISU) return true
+        return androidx.core.content.ContextCompat.checkSelfPermission(
+            context,
+            android.Manifest.permission.POST_NOTIFICATIONS,
+        ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+    }
 
     /** 「通知使用权」是否给了本 App。 */
     fun notificationListenerEnabled(context: Context): Boolean =

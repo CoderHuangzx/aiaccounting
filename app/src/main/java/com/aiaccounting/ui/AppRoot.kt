@@ -36,6 +36,7 @@ import com.aiaccounting.data.webdav.WebDavSettingsStore
 import com.aiaccounting.domain.AlipayBillParser
 import com.aiaccounting.domain.WeChatBillParser
 import com.aiaccounting.domain.XlsxReader
+import com.aiaccounting.notify.PendingNotifier
 import com.aiaccounting.overlay.OverlayAnchorService
 import com.aiaccounting.ui.backup.WebDavSheet
 import com.aiaccounting.ui.settings.CaptureLogSheet
@@ -63,6 +64,8 @@ import java.time.LocalDate
 fun AppRoot(
     openEntryOnLaunch: Boolean = false,
     onEntryRequestConsumed: () -> Unit = {},
+    openInboxOnLaunch: Boolean = false,
+    onInboxRequestConsumed: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val repository = (context.applicationContext as AccountingApp).repository
@@ -148,7 +151,17 @@ fun AppRoot(
 
     // 运行状态自检：进入设置时重新算一次（权限可能在后台被系统改掉）
     var health by remember {
-        mutableStateOf(HealthSnapshot(false, false, false, false, null, null))
+        mutableStateOf(
+            HealthSnapshot(
+                notificationListenerEnabled = false,
+                accessibilityEnabled = false,
+                overlayGranted = false,
+                batteryUnrestricted = false,
+                notificationsAllowed = false,
+                lastCaptureAt = null,
+                lastBackupAt = null,
+            ),
+        )
     }
     val refreshHealth: () -> Unit = {
         scope.launch {
@@ -178,6 +191,28 @@ fun AppRoot(
             entryViewModel.reset()
             showEntry = true
             onEntryRequestConsumed()
+        }
+    }
+
+    // 点「待确认」通知进来 → 直接弹收件箱
+    LaunchedEffect(openInboxOnLaunch) {
+        if (openInboxOnLaunch) {
+            showInbox = true
+            onInboxRequestConsumed()
+        }
+    }
+
+    // 收件箱清空后撤掉通知；有新记录时补上（App 在前台时也保持一致）
+    LaunchedEffect(pendingTxs.size) {
+        if (pendingTxs.isEmpty()) {
+            PendingNotifier.clear(context)
+        } else {
+            val latest = pendingTxs.first()
+            PendingNotifier.show(
+                context = context,
+                count = pendingTxs.size,
+                summary = PendingNotifier.summarize(latest.amountCents, latest.merchant, latest.note),
+            )
         }
     }
 
@@ -494,6 +529,15 @@ fun AppRoot(
                             Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
                             android.net.Uri.parse("package:${context.packageName}"),
                         ),
+                    )
+                }
+            },
+            onRequestNotificationPermission = {
+                runCatching {
+                    context.startActivity(
+                        Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                            putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                        },
                     )
                 }
             },

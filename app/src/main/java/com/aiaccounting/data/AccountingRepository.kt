@@ -488,6 +488,11 @@ class AccountingRepository(
 
     suspend fun transactionCount(): Int = transactionDao.count()
 
+    /** 待确认条数（收件箱角标与通知用）。 */
+    suspend fun pendingCount(): Int = transactionDao.pending().size
+
+    suspend fun pendingList(): List<TransactionEntity> = transactionDao.pending()
+
     private companion object {
         /**
          * 跨来源判重的时间窗。

@@ -10,6 +10,7 @@ import com.aiaccounting.domain.OrderScreenParser
 import com.aiaccounting.domain.WeChatPayScreenParser
 import com.aiaccounting.domain.TxSource
 import com.aiaccounting.domain.TxType
+import com.aiaccounting.notify.PendingNotifier
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -106,6 +107,16 @@ class OrderAccessibilityService : AccessibilityService() {
                         note = "读屏：" + parsed.evidence,
                         source = TxSource.NOTIFICATION,
                     )
+                    // 读到就提醒一次：待确认收件箱有东西了
+                    PendingNotifier.show(
+                        context = this@OrderAccessibilityService,
+                        count = repository.pendingCount(),
+                        summary = PendingNotifier.summarize(
+                            parsed.amountCents,
+                            parsed.merchant,
+                            "读屏记账",
+                        ),
+                    )
                 }
             }
         }
@@ -143,10 +154,11 @@ class OrderAccessibilityService : AccessibilityService() {
                 )
                 val accountId = repository.accountIdByName("微信")
                     ?: repository.accounts().firstOrNull()?.id
-                val categoryId = repository.resolveCategoryId(parsed.merchant, TxType.EXPENSE)
+                // 收款页是收入、支付页是支出，方向由解析结果决定
+                val categoryId = repository.resolveCategoryId(parsed.merchant, parsed.type)
                 if (accountId != null && categoryId != null) {
                     repository.addCapturedTransaction(
-                        type = TxType.EXPENSE,
+                        type = parsed.type,
                         amountCents = parsed.amountCents,
                         categoryId = categoryId,
                         accountId = accountId,
@@ -154,6 +166,15 @@ class OrderAccessibilityService : AccessibilityService() {
                         merchant = parsed.merchant,
                         note = "读屏：" + parsed.evidence,
                         source = TxSource.NOTIFICATION,
+                    )
+                    PendingNotifier.show(
+                        context = this@OrderAccessibilityService,
+                        count = repository.pendingCount(),
+                        summary = PendingNotifier.summarize(
+                            parsed.amountCents,
+                            parsed.merchant,
+                            parsed.evidence,
+                        ),
                     )
                 }
             }
