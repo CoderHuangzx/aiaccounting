@@ -241,7 +241,7 @@ class ScreenshotTest {
                     recordCount = 42,
                     pendingCount = 3,
                     webDavConfigured = true,
-                    versionName = "0.2.1",
+                    versionName = "0.2.2",
                     message = null,
                     onBack = {},
                     onExport = {},

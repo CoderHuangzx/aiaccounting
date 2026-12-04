@@ -30,11 +30,25 @@ object OrderScreenParser {
         val evidence: String,
     )
 
-    /** 下单/付款成功的状态词。 */
+    /**
+     * 下单/付款成功的状态词。
+     *
+     * 京东的订单详情页走完整个收货流程后只显示「已签收 / 已完成」，
+     * 没有「待发货」这类中间态——不认这两个词，翻看历史订单时一笔都抓不到。
+     */
     private val ORDER_WORDS = listOf(
         "订单提交成功", "下单成功", "支付成功", "付款成功", "已付款", "等待发货", "待发货",
         "打包中", "待收货", "确认收货后付", "订单已完成", "订单完成",
+        "已签收", "已完成", "交易成功", "已确认收货",
     )
+
+    /**
+     * 优惠/立减金额。
+     *
+     * 京东写「实付款 共减¥9.04 合计¥17.46」：不先剔掉的话，「实付款」后面
+     * 第一个金额会取到 9.04（优惠额），记出来就是错的。
+     */
+    private val DISCOUNT = Regex("""(?:共减|已减|立减|优惠|省|返|券)\s*[¥￥]?\s*[0-9][0-9,]*(?:\.[0-9]{1,2})?""")
 
     /** 退款的状态词。 */
     private val REFUND_WORDS = listOf(
@@ -71,9 +85,12 @@ object OrderScreenParser {
 
         if (REJECT_WORDS.any { joined.contains(it) }) return null
 
+        // 先剔掉优惠金额，再看「标签 + 金额」（逐段剔，标签和金额未必在同一段）
+        val stripped = cleaned.map { DISCOUNT.replace(it, " ") }
+        val withoutDiscount = stripped.joinToString(" ")
         val refundHit = REFUND_WORDS.firstOrNull { joined.contains(it) }
         if (refundHit != null) {
-            val amount = amountAfterLabels(cleaned, joined, REFUND_LABELS) ?: return null
+            val amount = amountAfterLabels(stripped, withoutDiscount, joined, REFUND_LABELS) ?: return null
             return Event(
                 kind = Kind.REFUND,
                 type = TxType.INCOME,
@@ -84,8 +101,15 @@ object OrderScreenParser {
             )
         }
 
-        val orderHit = ORDER_WORDS.firstOrNull { joined.contains(it) } ?: return null
-        val amount = amountAfterLabels(cleaned, joined, AMOUNT_LABELS) ?: return null
+        // 状态词之外再留一条兜底：页面同时有「实付款」和「订单编号」，
+        // 那就是订单详情页（京东收货完成后页面上只剩「完成」按钮，没有状态词）。
+        val orderHit = ORDER_WORDS.firstOrNull { joined.contains(it) }
+            ?: if (joined.contains("实付款") && ORDER_NO_PATTERN.containsMatchIn(joined)) {
+                "订单详情"
+            } else {
+                return null
+            }
+        val amount = amountAfterLabels(stripped, withoutDiscount, joined, AMOUNT_LABELS) ?: return null
         return Event(
             kind = Kind.ORDER,
             type = TxType.EXPENSE,
@@ -101,11 +125,16 @@ object OrderScreenParser {
      * - 同一段文字里既有标签又有数字，直接取；
      * - 标签独占一段时，看它后面 1~2 段里有没有金额。
      */
-    private fun amountAfterLabels(texts: List<String>, joined: String, labels: List<String>): Long? {
+    private fun amountAfterLabels(
+        texts: List<String>,
+        stripped: String,
+        joined: String,
+        labels: List<String>,
+    ): Long? {
         for (label in labels) {
             // 情况一：标签后面紧跟金额（同一段或整页拼接后紧邻）
-            val inline = Regex("""${Regex.escape(label)}[^0-9¥￥]{0,4}[¥￥]?\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)""")
-                .find(joined)
+            val inline = Regex("""${Regex.escape(label)}[^0-9¥￥]{0,6}[¥￥]?\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)""")
+                .find(stripped)
             inline?.let { match ->
                 parseCents(match.groupValues[1])?.let { return it }
             }

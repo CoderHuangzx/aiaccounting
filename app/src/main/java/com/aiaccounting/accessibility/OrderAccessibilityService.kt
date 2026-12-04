@@ -61,7 +61,29 @@ class OrderAccessibilityService : AccessibilityService() {
             return
         }
 
-        val parsed = OrderScreenParser.parse(texts) ?: return
+        val parsed = OrderScreenParser.parse(texts)
+        if (parsed == null) {
+            // 看着像订单页却没认出来（京东已签收页就是这么漏的）→ 留一条日志，
+            // 以后按真实文案补规则，不用再靠用户复现
+            val joined = texts.joinToString(" ")
+            val looksLikeOrder = (joined.contains("实付款") || joined.contains("订单编号")) &&
+                joined.contains("¥")
+            if (looksLikeOrder) {
+                val repository = (application as AccountingApp).repository
+                scope.launch {
+                    runCatching {
+                        repository.recordRawCapture(
+                            packageName = foregroundPackage,
+                            title = "订单页（未解析）",
+                            text = joined.take(300),
+                            parsed = false,
+                            reason = "订单页文案没匹配到金额/状态",
+                        )
+                    }
+                }
+            }
+            return
+        }
 
         // 有订单编号就按编号判重（同一单反复打开不会重复记）；
         // 没有就退回「类型+金额+店铺」。
