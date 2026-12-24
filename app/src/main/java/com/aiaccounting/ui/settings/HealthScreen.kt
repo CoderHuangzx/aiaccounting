@@ -53,6 +53,7 @@ fun HealthContent(
     onRequestBatteryWhitelist: () -> Unit,
     onRequestNotificationPermission: () -> Unit = {},
     onRefresh: () -> Unit,
+    now: Long = System.currentTimeMillis(),
 ) {
     Column(modifier = Modifier.fillMaxWidth()) {
         Box(
@@ -147,7 +148,7 @@ fun HealthContent(
         HealthCard {
             HealthRow(
                 title = "最近一次捕捉",
-                detail = snapshot.lastCaptureAt?.let { "上次捕获于 ${relativeTime(it)}" }
+                detail = snapshot.lastCaptureAt?.let { "上次捕获于 ${relativeTime(it, now)}" }
                     ?: "还没有捕捉到任何通知",
                 ok = true,
                 onClick = onRefresh,
@@ -156,7 +157,7 @@ fun HealthContent(
             HealthDivider()
             HealthRow(
                 title = "最近一次云备份",
-                detail = snapshot.lastBackupAt?.let { "上次备份于 ${relativeTime(it)}" }
+                detail = snapshot.lastBackupAt?.let { "上次备份于 ${relativeTime(it, now)}" }
                     ?: "还没有备份过",
                 ok = true,
                 onClick = onRefresh,

@@ -333,7 +333,8 @@ private fun AutoCapturePage(
     val allEnabled = sourceStates.values.all { it }
     PageScaffold(title = "自动记账", onBack = onBack) {
         Text(
-            text = "监听微信 / 支付宝 / 淘宝 / 京东 / 美团 / 抖音的支付通知，解析成一笔待确认记录。",
+            text = "监听微信 / 支付宝 / 淘宝 / 京东 / 美团 / 抖音的支付通知，解析成一笔待确认记录。\n" +
+                "微信 8.0.81+ 的页面读屏被清空时，会自动截屏并用本机 OCR 识别（只把文字留在本机做留档）。",
             fontSize = 12.sp,
             color = TextSub,
             lineHeight = 18.sp,

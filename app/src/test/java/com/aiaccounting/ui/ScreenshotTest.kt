@@ -241,7 +241,7 @@ class ScreenshotTest {
                     recordCount = 42,
                     pendingCount = 3,
                     webDavConfigured = true,
-                    versionName = "0.2.2",
+                    versionName = "0.2.3",
                     message = null,
                     onBack = {},
                     onExport = {},
@@ -303,6 +303,7 @@ class ScreenshotTest {
                             onOpenOverlay = {},
                             onRequestBatteryWhitelist = {},
                             onRefresh = {},
+                            now = 1_795_524_400_000L,
                         )
                     }
                 }

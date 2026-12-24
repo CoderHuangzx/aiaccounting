@@ -17,7 +17,11 @@ enum class AutoSource(val key: String, val label: String, val detail: String) {
     MEITUAN("meituan", "美团", "解析美团 / 美团外卖通知"),
     DOUYIN("douyin", "抖音", "解析抖音商城订单通知"),
     PINDUODUO("pinduoduo", "拼多多", "解析拼多多订单通知"),
-    ACCESSIBILITY("accessibility", "读屏记账（下单即记）", "读取淘宝 / 京东 / 抖音 / 美团 / 拼多多订单页"),
+    ACCESSIBILITY(
+        "accessibility",
+        "读屏 / 截屏记账（下单即记）",
+        "读订单页；微信 8.0.81+ 自动截屏 OCR（本机识别，不联网）",
+    ),
 }
 
 /** 通知渠道 → 对应的开关项。 */
