@@ -56,6 +56,17 @@ class SubCategoryTest {
     }
 
     @Test
+    fun 娱乐下是截图里的七个子分类且顺序一致() = runBlocking {
+        val funCategory = parent("娱乐")
+        val children = repository.childrenOf(funCategory.id)
+        assertEquals(
+            listOf("棋牌桌游", "演出", "足浴按摩", "运动健身", "电影", "约会", "电子游戏"),
+            children.map { it.name },
+        )
+        assertTrue("娱乐子分类都是内置", children.all { it.isBuiltIn })
+    }
+
+    @Test
     fun 重复初始化不会重复写子分类() = runBlocking {
         val before = repository.categoriesOf(TxType.EXPENSE).size
         repository.ensureSeeded()

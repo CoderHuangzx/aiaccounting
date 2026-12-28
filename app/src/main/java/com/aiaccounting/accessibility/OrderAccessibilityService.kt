@@ -10,6 +10,8 @@ import android.view.accessibility.AccessibilityNodeInfo
 import com.aiaccounting.AccountingApp
 import com.aiaccounting.data.AutoSource
 import com.aiaccounting.data.AutoSourceSettings
+import com.aiaccounting.domain.AlipayBillCaptureGate
+import com.aiaccounting.domain.AlipayBillScreenParser
 import com.aiaccounting.domain.OrderScreenParser
 import com.aiaccounting.domain.WeChatPayScreenParser
 import com.aiaccounting.domain.WeChatCaptureGate
@@ -95,6 +97,15 @@ class OrderAccessibilityService : AccessibilityService() {
             return
         }
         if (texts.isEmpty()) return
+
+        // 支付宝「账单详情」兜底：交易提醒通知偶尔会被系统漏掉，用户在详情页停着就能补记
+        if (foregroundPackage == ALIPAY_PACKAGE) {
+            val bill = AlipayBillScreenParser.parse(texts)
+            if (bill != null) {
+                saveAlipayBill(bill, texts)
+                return
+            }
+        }
 
         val parsed = OrderScreenParser.parse(texts)
         if (parsed == null) {
@@ -257,6 +268,59 @@ class OrderAccessibilityService : AccessibilityService() {
 
     // ── 微信 8.0.81+：无障碍节点被清空 → 无障碍截屏 + 端侧 OCR ─────────────
 
+    /** 支付宝「账单详情」页 → 待确认。通知没抓到时，这条读屏路径能补上。 */
+    private fun saveAlipayBill(bill: AlipayBillScreenParser.Result, texts: List<String>) {
+        val now = System.currentTimeMillis()
+        if (!AlipayBillCaptureGate.isRecent(bill.occurredAtMillis, now)) return
+
+        // 同一张账单反复触发 content-changed 时只记一次；换了支付时间就是另一笔
+        val signature = "alipay-bill|${bill.occurredAtMillis}|${bill.amountCents}|${bill.merchant.orEmpty()}"
+        val prefs = getSharedPreferences("order_screen", MODE_PRIVATE)
+        val lastSignature = prefs.getString(KEY_SIGNATURE, null)
+        val lastAt = prefs.getLong(KEY_TIME, 0L)
+        if (signature == lastSignature && now - lastAt < DEDUPE_WINDOW_MS) return
+        prefs.edit().putString(KEY_SIGNATURE, signature).putLong(KEY_TIME, now).apply()
+
+        val repository = (application as AccountingApp).repository
+        scope.launch {
+            runCatching {
+                repository.ensureSeeded()
+                val categoryNote = bill.categoryHint?.let { "（支付宝分类：$it）" }.orEmpty()
+                repository.recordRawCapture(
+                    packageName = ALIPAY_PACKAGE,
+                    title = bill.evidence,
+                    text = texts.joinToString(" ").take(400),
+                    parsed = true,
+                    reason = null,
+                )
+                val accountId = repository.accountIdByName("支付宝")
+                    ?: repository.accounts().firstOrNull()?.id
+                val categoryId = repository.resolveCategoryId(bill.merchant, bill.type)
+                if (accountId != null && categoryId != null) {
+                    repository.addCapturedTransaction(
+                        type = bill.type,
+                        amountCents = bill.amountCents,
+                        categoryId = categoryId,
+                        accountId = accountId,
+                        occurredAt = bill.occurredAtMillis,
+                        merchant = bill.merchant,
+                        note = "读屏：" + bill.evidence + categoryNote,
+                        source = TxSource.NOTIFICATION,
+                    )
+                    PendingNotifier.show(
+                        context = this@OrderAccessibilityService,
+                        count = repository.pendingCount(),
+                        summary = PendingNotifier.summarize(
+                            bill.amountCents,
+                            bill.merchant,
+                            "支付宝账单",
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
     private fun requestWeChatScreenshotOcr(eventType: Int) {
         val now = SystemClock.elapsedRealtime()
         when (eventType) {
@@ -379,7 +443,7 @@ class OrderAccessibilityService : AccessibilityService() {
         return result
     }
 
-    private companion object {
+    internal companion object {
         const val TAG = "OrderA11y"
         val WATCHED_PACKAGES = setOf(
             "com.taobao.taobao",
@@ -390,8 +454,10 @@ class OrderAccessibilityService : AccessibilityService() {
             "com.sankuai.meituan",
             "com.sankuai.meituan.takeoutnew",
             "com.tencent.mm",
+            "com.eg.android.AlipayGphone",
         )
         const val WECHAT_PACKAGE = "com.tencent.mm"
+        const val ALIPAY_PACKAGE = "com.eg.android.AlipayGphone"
         const val MAX_NODES = 400
         const val MAX_TEXTS = 200
         const val KEY_SIGNATURE = "last_signature"

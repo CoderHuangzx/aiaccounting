@@ -35,12 +35,23 @@ object SeedData {
         CategoryEntity(name = "其他", emoji = "💵", kind = TxType.INCOME.name, sortOrder = 4),
     )
 
+    /** 娱乐一级分类的子分类（2026-12-28 按小米钱包「记一笔」的娱乐面板补齐）。 */
+    val entertainmentSubCategories: List<Pair<String, String>> = listOf(
+        "棋牌桌游" to "🀄",
+        "演出" to "🎭",
+        "足浴按摩" to "💆",
+        "运动健身" to "🏋️",
+        "电影" to "🎬",
+        "约会" to "💌",
+        "电子游戏" to "🎮",
+    )
+
     /** 内置子分类：家长名 → 子分类列表。参照小米钱包的分法，够日常用即可。 */
     val subCategories: Map<String, List<Pair<String, String>>> = mapOf(
         "餐饮" to listOf("早餐" to "🥐", "午餐" to "🍚", "晚餐" to "🍲", "外卖" to "🛵", "零食" to "🍪", "饮品" to "☕"),
         "交通" to listOf("公交地铁" to "🚇", "打车" to "🚕", "加油" to "⛽", "停车" to "🅿️"),
         "购物" to listOf("服饰" to "👕", "数码" to "💻", "家居" to "🪑", "美妆" to "💄"),
-        "娱乐" to listOf("电影" to "🎬", "游戏" to "🕹️", "旅行" to "✈️"),
+        "娱乐" to entertainmentSubCategories,
         "医疗" to listOf("药品" to "💉", "门诊" to "🏥"),
         "住房" to listOf("房租" to "🔑", "水电" to "💡", "物业" to "🏢"),
         "通讯" to listOf("话费" to "📞", "宽带" to "🌐"),

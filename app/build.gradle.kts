@@ -14,9 +14,9 @@ android {
         applicationId = "com.aiaccounting"
         minSdk = 26
         targetSdk = 34
-        // v0.2.3：微信 8.0.81 起无障碍树被清空，改为截屏 + 端侧 OCR 兜底
-        versionCode = 6
-        versionName = "0.2.3"
+        // v0.2.4：娱乐子分类对齐小米钱包；支付宝账单详情读屏兜底
+        versionCode = 7
+        versionName = "0.2.4"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

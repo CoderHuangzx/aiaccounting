@@ -99,6 +99,18 @@ class PaymentParserTest {
     }
 
     @Test
+    fun `支付宝143元花呗自动续费交易提醒能认出`() {
+        // 2026-12-28 10:28 通知栏里的原文（当时通知监听掉线，这条没被消费）
+        val parsed = parseAlipay(
+            "交易提醒",
+            "你有一笔143.00元的支出，点击领取45个支付宝积分。使用花呗支付，请及时还款。",
+        )
+        assertEquals(14300L, parsed?.amountCents)
+        assertEquals(TxType.EXPENSE, parsed?.type)
+        assertEquals(PaymentParser.Channel.ALIPAY, parsed?.channel)
+    }
+
+    @Test
     fun `支付宝收款算收入`() {
         val parsed = parseAlipay("支付宝", "你收到一笔转账，收款1,234.50元")
         // 转账属于放过词，这里应为 null
