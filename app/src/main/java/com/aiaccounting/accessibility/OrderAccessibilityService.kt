@@ -2,6 +2,7 @@ package com.aiaccounting.accessibility
 
 import android.accessibilityservice.AccessibilityService
 import android.app.KeyguardManager
+import android.content.Intent
 import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
@@ -10,13 +11,13 @@ import android.view.accessibility.AccessibilityNodeInfo
 import com.aiaccounting.AccountingApp
 import com.aiaccounting.data.AutoSource
 import com.aiaccounting.data.AutoSourceSettings
+import com.aiaccounting.data.HealthChecks
 import com.aiaccounting.domain.AlipayBillCaptureGate
 import com.aiaccounting.domain.AlipayBillScreenParser
 import com.aiaccounting.domain.OrderScreenParser
 import com.aiaccounting.domain.WeChatPayScreenParser
 import com.aiaccounting.domain.WeChatCaptureGate
 import com.aiaccounting.domain.TxSource
-import com.aiaccounting.domain.TxType
 import com.aiaccounting.notify.PendingNotifier
 import com.aiaccounting.ocr.AccessibilityScreenshot
 import com.aiaccounting.ocr.ScreenTextRecognizer
@@ -45,18 +46,26 @@ class OrderAccessibilityService : AccessibilityService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val screenTextRecognizer = ScreenTextRecognizer()
 
-    /** 微信空白树 → 截图 OCR 的请求。CONFLATED：只保留最新一次，不排队堆积。 */
-    private val weChatOcrRequests = Channel<Unit>(Channel.CONFLATED)
-    private var weChatOcrWorkerStarted = false
-    private var lastWeChatOcrAt = 0L
-    private var lastWeChatWindowChangeAt = 0L
+    private val walletWindow = WalletOcrWindow()
+    private val ocrRequests = Channel<WalletOcrWindow.Request>(Channel.CONFLATED)
 
     override fun onCreate() {
         super.onCreate()
-        startWeChatOcrWorker()
+        startWalletOcrWorker()
+    }
+
+    override fun onServiceConnected() {
+        super.onServiceConnected()
+        HealthChecks.readerConnected.value = true
+    }
+
+    override fun onUnbind(intent: Intent?): Boolean {
+        HealthChecks.readerConnected.value = false
+        return super.onUnbind(intent)
     }
 
     override fun onDestroy() {
+        HealthChecks.readerConnected.value = false
         scope.cancel()
         screenTextRecognizer.close()
         super.onDestroy()
@@ -80,33 +89,25 @@ class OrderAccessibilityService : AccessibilityService() {
         // 真正的前台必须以当前活动窗口的根节点为准。
         // 少了这一步会读到我们自己的记账界面，从「-5.11」「-4.11」里抠金额，形成自我记账的死循环。
         // 微信 8.0.81+ 连 root 都可能是 null（敏感窗口），这时只能退回用 active window 的包名核对。
-        val root = rootInActiveWindow
-        val foregroundPackage = root?.packageName?.toString() ?: activeWindowPackage() ?: return
-        if (foregroundPackage !in WATCHED_PACKAGES) return
-
+        val root = activeRoot()
+        val wallet = packageName == WECHAT_PACKAGE || packageName == ALIPAY_PACKAGE
+        // 刚换页时 root 可能还没准备好。只允许排队，截图前后都必须重新核对前台包名和窗口。
+        if (root == null && !wallet || root != null && root.packageName?.toString() != packageName) return
         val texts = collectTexts(root)
-
-        // 微信走单独的解析：扫个人收款码付款时微信不发通知。
-        // 8.0.81 起微信把无障碍节点整棵清空（texts 为空），改走「截屏 + 端侧 OCR」。
-        if (foregroundPackage == WECHAT_PACKAGE) {
-            if (texts.isEmpty()) {
-                requestWeChatScreenshotOcr(type)
-            } else {
-                recordWeChatPayment(foregroundPackage, texts)
-            }
+        if (wallet) {
+            val parsed = parseWallet(packageName, texts, viaOcr = false)
+            val hints = if (packageName == ALIPAY_PACKAGE) texts + event.text.map { it.toString() } else texts
+            val request = walletWindow.update(
+                packageName, root?.windowId ?: event.windowId,
+                type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED,
+                hints, parsed, SystemClock.elapsedRealtime(),
+            )
+            if (request != null) ocrRequests.trySend(request)
+            // 不让解析失败的旧账单落到通用订单规则，否则会用当前时间和微信账户记账。
             return
         }
         if (texts.isEmpty()) return
-
-        // 支付宝「账单详情」兜底：交易提醒通知偶尔会被系统漏掉，用户在详情页停着就能补记
-        if (foregroundPackage == ALIPAY_PACKAGE) {
-            val bill = AlipayBillScreenParser.parse(texts)
-            if (bill != null) {
-                saveAlipayBill(bill, texts)
-                return
-            }
-        }
-
+        val foregroundPackage = packageName
         val parsed = OrderScreenParser.parse(texts)
         if (parsed == null) {
             // 看着像订单页却没认出来（京东已签收页就是这么漏的）→ 留一条日志，
@@ -192,15 +193,22 @@ class OrderAccessibilityService : AccessibilityService() {
 
     override fun onInterrupt() = Unit
 
-    /**
-     * 微信「支付成功」页面 → 记一笔支出。
-     *
-     * 微信给个人收款码付款时**不推系统通知**（通知只覆盖商户收款），
-     * 通知捕捉这条路对这类支付是断的：旧版微信靠读屏，8.0.81+ 靠截屏 OCR。
-     */
-    private fun recordWeChatPayment(packageName: String, texts: List<String>) {
-        val parsed = WeChatPayScreenParser.parse(texts) ?: return
-        saveWeChatParsed(packageName, texts, parsed, viaOcr = false)
+    private fun parseWallet(packageName: String, texts: List<String>, viaOcr: Boolean): Boolean {
+        if (texts.isEmpty()) return false
+        when (packageName) {
+            WECHAT_PACKAGE -> {
+                val parsed = if (viaOcr) WeChatPayScreenParser.parseOcr(texts)
+                    else WeChatPayScreenParser.parse(texts)
+                saveWeChatParsed(packageName, texts, parsed ?: return false, viaOcr)
+            }
+            ALIPAY_PACKAGE -> {
+                val bill = if (viaOcr) AlipayBillScreenParser.parseOcr(texts)
+                    else AlipayBillScreenParser.parse(texts)
+                saveAlipayBill(bill ?: return false, texts, viaOcr)
+            }
+            else -> return false
+        }
+        return true
     }
 
     /** 读屏与截图 OCR 共用：去重 → 留档 → 生成一条「待确认」。 */
@@ -212,8 +220,7 @@ class OrderAccessibilityService : AccessibilityService() {
     ) {
         val now = System.currentTimeMillis()
         val paidAt = parsed.occurredAtMillis
-        // 翻旧账单不是「新消费」：只认最近半小时内发生的支付，避免把历史记录再记一遍
-        if (!WeChatCaptureGate.isRecent(paidAt, now)) return
+        if (!WeChatCaptureGate.isRecent(paidAt, now, parsed.tradeNo)) return
         val occurredAt = paidAt ?: now
 
         // 有交易单号就按单号判重（成功页 → 详情页是同一笔）；没有就退回类型+金额+商户。
@@ -266,12 +273,10 @@ class OrderAccessibilityService : AccessibilityService() {
         }
     }
 
-    // ── 微信 8.0.81+：无障碍节点被清空 → 无障碍截屏 + 端侧 OCR ─────────────
-
-    /** 支付宝「账单详情」页 → 待确认。通知没抓到时，这条读屏路径能补上。 */
-    private fun saveAlipayBill(bill: AlipayBillScreenParser.Result, texts: List<String>) {
+    private fun saveAlipayBill(bill: AlipayBillScreenParser.Result, texts: List<String>, viaOcr: Boolean) {
         val now = System.currentTimeMillis()
-        if (!AlipayBillCaptureGate.isRecent(bill.occurredAtMillis, now)) return
+        val occurredAt = bill.occurredAtMillis ?: now
+        if (!AlipayBillCaptureGate.isRecent(occurredAt, now)) return
 
         // 同一张账单反复触发 content-changed 时只记一次；换了支付时间就是另一笔
         val signature = "alipay-bill|${bill.occurredAtMillis}|${bill.amountCents}|${bill.merchant.orEmpty()}"
@@ -288,7 +293,7 @@ class OrderAccessibilityService : AccessibilityService() {
                 val categoryNote = bill.categoryHint?.let { "（支付宝分类：$it）" }.orEmpty()
                 repository.recordRawCapture(
                     packageName = ALIPAY_PACKAGE,
-                    title = bill.evidence,
+                    title = if (viaOcr) "截图 OCR：" + bill.evidence else bill.evidence,
                     text = texts.joinToString(" ").take(400),
                     parsed = true,
                     reason = null,
@@ -302,9 +307,9 @@ class OrderAccessibilityService : AccessibilityService() {
                         amountCents = bill.amountCents,
                         categoryId = categoryId,
                         accountId = accountId,
-                        occurredAt = bill.occurredAtMillis,
+                        occurredAt = occurredAt,
                         merchant = bill.merchant,
-                        note = "读屏：" + bill.evidence + categoryNote,
+                        note = (if (viaOcr) "截图 OCR：" else "读屏：") + bill.evidence + categoryNote,
                         source = TxSource.NOTIFICATION,
                     )
                     PendingNotifier.show(
@@ -321,105 +326,69 @@ class OrderAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun requestWeChatScreenshotOcr(eventType: Int) {
-        val now = SystemClock.elapsedRealtime()
-        when (eventType) {
-            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> {
-                lastWeChatWindowChangeAt = now
-                weChatOcrRequests.trySend(Unit)
-            }
-            // 账单详情这类 WebView 页面切过来时刚进窗是「加载中」；
-            // 只在刚换页的几秒内接受 CONTENT_CHANGED 重试。之后的（聊天消息、输入）一律不截。
-            AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED -> {
-                if (now - lastWeChatWindowChangeAt <= WECHAT_PAGE_LOAD_WINDOW_MS) {
-                    weChatOcrRequests.trySend(Unit)
-                }
-            }
-        }
-    }
-
-    private fun startWeChatOcrWorker() {
-        if (weChatOcrWorkerStarted) return
-        weChatOcrWorkerStarted = true
+    private fun startWalletOcrWorker() {
         scope.launch {
-            for (ignored in weChatOcrRequests) {
-                // 页面跳转 / 支付成功弹层出现后，等它画完、文字稳定
+            var lastOcrAt = 0L
+            for (pending in ocrRequests) {
                 delay(OCR_SETTLE_MS)
-                // 等待期间同一状态又抖了若干次，只按当前这一屏截一次
-                while (weChatOcrRequests.tryReceive().isSuccess) Unit
-                if (!canRunWeChatOcr()) continue
-
-                val elapsed = SystemClock.elapsedRealtime() - lastWeChatOcrAt
-                if (elapsed < MIN_WECHAT_OCR_INTERVAL_MS) delay(MIN_WECHAT_OCR_INTERVAL_MS - elapsed)
-                if (!canRunWeChatOcr()) continue
-
-                lastWeChatOcrAt = SystemClock.elapsedRealtime()
-                runCatching { runWeChatScreenshotOcr() }
-                    .onFailure { Log.w(TAG, "微信截图 OCR 失败：${it.javaClass.simpleName}") }
-
-                // 冷却：识别期间新来的请求不能丢（可能已经翻到「账单详情」），留在 conflated
-                // channel 里，冷却结束后只处理最新那一次
-                delay(WECHAT_OCR_COOLDOWN_MS)
+                val wait = MIN_OCR_INTERVAL_MS - (SystemClock.elapsedRealtime() - lastOcrAt)
+                if (wait > 0) delay(wait)
+                // 同一页面抖动时合并请求，识别期间切换到的新页面仍保留在通道里。
+                val request = ocrRequests.tryReceive().getOrNull() ?: pending
+                runCatching {
+                    if (!canRunOcr(request)) return@runCatching
+                    lastOcrAt = SystemClock.elapsedRealtime()
+                    runScreenshotOcr(request)
+                }.onFailure { Log.w(TAG, "截图 OCR 失败：${it.javaClass.simpleName}") }
+                delay(OCR_COOLDOWN_MS)
             }
         }
     }
 
-    private fun canRunWeChatOcr(): Boolean {
+    private fun canRunOcr(request: WalletOcrWindow.Request): Boolean {
         if (!AutoSourceSettings(this).isEnabled(AutoSource.ACCESSIBILITY)) return false
-        val power = getSystemService(PowerManager::class.java) ?: return false
-        if (!power.isInteractive) return false
-        val keyguard = getSystemService(KeyguardManager::class.java)
-        if (keyguard?.isKeyguardLocked == true) return false
-        return activePackageNow() == WECHAT_PACKAGE
+        val root = activeRoot() ?: return false
+        return walletWindow.canCapture(
+            request, SystemClock.elapsedRealtime(), root.packageName?.toString(), root.windowId,
+            interactive = getSystemService(PowerManager::class.java)?.isInteractive == true,
+            locked = getSystemService(KeyguardManager::class.java)?.isKeyguardLocked != false,
+        )
     }
 
-    private fun activePackageNow(): String? {
-        val root = rootInActiveWindow
-        root?.packageName?.toString()?.takeIf { it.isNotBlank() }?.let { return it }
-        return activeWindowPackage()
-    }
-
-    private fun activeWindowPackage(): String? = runCatching {
-        windows.firstOrNull { it.isActive }?.root?.packageName?.toString()
+    private fun activeRoot(): AccessibilityNodeInfo? = runCatching {
+        rootInActiveWindow?.takeUnless { it.packageName.isNullOrBlank() }
+            ?: windows.firstOrNull { it.isActive }?.root
     }.getOrNull()
 
-    private suspend fun runWeChatScreenshotOcr() {
+    private suspend fun runScreenshotOcr(request: WalletOcrWindow.Request) {
         val bitmap = withTimeoutOrNull(SCREENSHOT_TIMEOUT_MS) {
             AccessibilityScreenshot.capture(this@OrderAccessibilityService)
         } ?: return
         val texts = try {
+            if (!canRunOcr(request)) return
             withTimeoutOrNull(OCR_TIMEOUT_MS) { screenTextRecognizer.recognize(bitmap) }
         } finally {
             bitmap.recycle()
         }
         if (texts.isNullOrEmpty()) return
 
-        val parsed = WeChatPayScreenParser.parseOcr(texts)
-        if (parsed == null) {
-            // 只有明显是微信支付/账单页却没认出来才留档（聊天页不留，避免噪音淹没日志）
-            if (looksLikeWeChatBill(texts)) {
-                val repository = (application as AccountingApp).repository
-                runCatching {
-                    repository.recordRawCapture(
-                        packageName = WECHAT_PACKAGE,
-                        title = "微信截图（未解析）",
-                        text = texts.joinToString(" ").take(400),
-                        parsed = false,
-                        reason = "截图 OCR 文案没匹配到支付页规则",
-                    )
-                }
-            }
-            return
+        if (!AutoSourceSettings(this).isEnabled(AutoSource.ACCESSIBILITY)) return
+        if (parseWallet(request.pkg, texts, viaOcr = true)) return
+        // 仅对有强账单特征的页面保留有限文字，聊天、普通页面与截图都不留存。
+        val all = texts.joinToString("").filterNot { it.isWhitespace() }
+        if (all.contains("交易单号") || all.contains("转账单号") ||
+            (all.contains("当前状态") && all.contains("支付方式")) ||
+            (all.contains("账单分类") && all.contains("付款方式"))
+        ) {
+            val label = if (request.pkg == WECHAT_PACKAGE) "微信" else "支付宝"
+            (application as AccountingApp).repository.recordRawCapture(
+                packageName = request.pkg,
+                title = label + "截图（未解析）",
+                text = texts.joinToString(" ").take(400),
+                parsed = false,
+                reason = "截图 OCR 文案没匹配到支付页规则",
+            )
         }
-        Log.d(TAG, "微信截图 OCR 识别到支付：${parsed.type} ${parsed.amountCents} 分")
-        saveWeChatParsed(WECHAT_PACKAGE, texts, parsed, viaOcr = true)
-    }
-
-    private fun looksLikeWeChatBill(texts: List<String>): Boolean {
-        val all = texts.joinToString("")
-        return all.contains("交易单号") || all.contains("转账单号") ||
-            (all.contains("当前状态") &&
-                (all.contains("支付成功") || all.contains("已收款") || all.contains("已完成")))
     }
 
     private fun collectTexts(root: AccessibilityNodeInfo?): List<String> {
@@ -464,9 +433,8 @@ class OrderAccessibilityService : AccessibilityService() {
         const val KEY_TIME = "last_time"
         const val DEDUPE_WINDOW_MS = 12 * 60 * 60 * 1000L
         const val OCR_SETTLE_MS = 500L
-        const val MIN_WECHAT_OCR_INTERVAL_MS = 1_200L
-        const val WECHAT_OCR_COOLDOWN_MS = 800L
-        const val WECHAT_PAGE_LOAD_WINDOW_MS = 4_500L
+        const val MIN_OCR_INTERVAL_MS = 1_200L
+        const val OCR_COOLDOWN_MS = 800L
         const val SCREENSHOT_TIMEOUT_MS = 2_000L
         const val OCR_TIMEOUT_MS = 5_000L
     }

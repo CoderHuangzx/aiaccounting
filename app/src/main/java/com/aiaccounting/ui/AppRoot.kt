@@ -27,6 +27,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.aiaccounting.AccountingApp
 import com.aiaccounting.data.AccountingRepository
+import com.aiaccounting.data.AutoSource
 import com.aiaccounting.data.AutoSourceSettings
 import com.aiaccounting.data.HealthChecks
 import com.aiaccounting.data.HealthSnapshot
@@ -37,6 +38,7 @@ import com.aiaccounting.domain.AlipayBillParser
 import com.aiaccounting.domain.WeChatBillParser
 import com.aiaccounting.domain.XlsxReader
 import com.aiaccounting.notify.PendingNotifier
+import com.aiaccounting.notify.PaymentNotificationService
 import com.aiaccounting.overlay.OverlayAnchorService
 import com.aiaccounting.ui.backup.WebDavSheet
 import com.aiaccounting.ui.settings.CaptureLogSheet
@@ -112,7 +114,11 @@ fun AppRoot(
     var showWebDav by remember { mutableStateOf(false) }
     var webDavBusy by remember { mutableStateOf(false) }
 
-    // 通知使用权状态：被系统关掉时首页要挂红条，不再「安静失效」
+    val openAccessibilitySettings: () -> Unit = {
+        runCatching { context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+    }
+    val listenerConnected by HealthChecks.listenerConnected.collectAsStateWithLifecycle()
+    val readerConnected by HealthChecks.readerConnected.collectAsStateWithLifecycle()
     var notificationAccessGranted by remember {
         mutableStateOf(HealthChecks.notificationListenerEnabled(context))
     }
@@ -123,6 +129,7 @@ fun AppRoot(
     androidx.compose.runtime.DisposableEffect(lifecycleOwner) {
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
             if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                PaymentNotificationService.reconnectIfNeeded(context)
                 notificationAccessGranted = HealthChecks.notificationListenerEnabled(context)
                 accessibilityGranted = HealthChecks.accessibilityEnabled(context)
             }
@@ -171,7 +178,7 @@ fun AppRoot(
             health = HealthChecks.snapshot(context, lastCapture, settingsStore.lastBackupAt())
         }
     }
-    LaunchedEffect(showSettings) {
+    LaunchedEffect(showSettings, listenerConnected, readerConnected, notificationAccessGranted, accessibilityGranted) {
         if (showSettings) refreshHealth()
     }
 
@@ -443,6 +450,14 @@ fun AppRoot(
                 onQueryChange = homeViewModel::onQueryChange,
                 pendingCount = pendingTxs.size,
                 onPendingClick = { showInbox = true },
+                notificationPermissionMissing = sourceStates.any { it.key != AutoSource.ACCESSIBILITY && it.value } &&
+                    (!notificationAccessGranted || !listenerConnected),
+                notificationDisconnected = notificationAccessGranted && !listenerConnected,
+                onOpenNotificationPermission = openNotificationSettings,
+                accessibilityMissing = sourceStates[AutoSource.ACCESSIBILITY] == true &&
+                    (!accessibilityGranted || !readerConnected),
+                accessibilityDisconnected = accessibilityGranted && !readerConnected,
+                onOpenAccessibility = openAccessibilitySettings,
             )
 
             else -> ReportScreen(
@@ -516,11 +531,7 @@ fun AppRoot(
             onInbox = { showInbox = true },
             onNotificationPermission = openNotificationSettings,
             onCaptureLog = { showCaptureLog = true },
-            onOpenAccessibility = {
-                runCatching {
-                    context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-                }
-            },
+            onOpenAccessibility = openAccessibilitySettings,
             health = health,
             onOpenOverlayPermission = {
                 runCatching {

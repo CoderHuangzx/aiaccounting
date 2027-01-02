@@ -14,9 +14,8 @@ android {
         applicationId = "com.aiaccounting"
         minSdk = 26
         targetSdk = 34
-        // v0.2.4：娱乐子分类对齐小米钱包；支付宝账单详情读屏兜底
-        versionCode = 7
-        versionName = "0.2.4"
+        versionCode = 8
+        versionName = "0.2.5"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

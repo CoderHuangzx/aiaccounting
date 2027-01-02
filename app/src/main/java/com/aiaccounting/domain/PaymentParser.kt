@@ -48,6 +48,7 @@ object PaymentParser {
     /** 明确表示「钱已经付出去了」的成功词。 */
     private val PAID_MARKERS = listOf(
         "支付成功", "成功支付", "付款成功", "成功付款", "已支付", "支付完成", "交易成功",
+        "扣款成功", "扣费成功", "已扣款", "已扣费",
     )
 
     /**
@@ -92,9 +93,13 @@ object PaymentParser {
      * 只靠「支付宝」三个字命中太松，广告文案里全都有这三个字。
      */
     private val ALIPAY_MARKERS = listOf(
-        "支付成功", "成功支付", "付款成功", "交易成功", "支付凭证", "你有一笔",
-        "消费", "支出", "收款", "到账", "入账", "已支付",
-    )
+        "支付凭证", "消费", "支出", "收款", "到账", "入账",
+    ) + PAID_MARKERS
+
+    private val RECEIPT_SUFFIX = Regex("""[，,。 ]*点击查看(?:账单|交易|支付)?详情[。！!>]*$""")
+    private val UNCERTAIN = listOf("即将", "预计", "将于", "待扣款", "扣款失败", "扣费失败", "未付款",
+        "是否", "成功吗", "成功了没", "成功了吗", "未成功", "支付中", "交易失败", "交易关闭",
+        "消费满", "支付满", "付款满", "满减", "可获", "最高可", "未扣款", "未扣费")
 
     /** 金额：带 ¥/￥ 前缀，或带「元」后缀；支持千分位。 */
     private val AMOUNT_PATTERNS = listOf(
@@ -134,8 +139,11 @@ object PaymentParser {
         val channel = channelOf(packageName)
         if (channel == Channel.UNKNOWN) return null
 
-        val haystack = listOfNotNull(title, text).joinToString(" ").trim()
+        val raw = listOfNotNull(title, text).joinToString(" ").trim()
+        val wallet = channel == Channel.WECHAT || channel == Channel.ALIPAY
+        val haystack = if (wallet) PaymentScreenText.normalize(raw) else raw
         if (haystack.isEmpty()) return null
+        if (wallet && UNCERTAIN.any(haystack::contains)) return null
 
         // 必须是「钱真的付了」的通知，否则普通消息、催付广告都会被误抓
         val looksLikePayment = when (channel) {
@@ -149,7 +157,8 @@ object PaymentParser {
         if (!looksLikePayment) return null
 
         // 营销/广告一律放过：它们常常既带渠道名又带金额
-        if (PROMO_WORDS.any { haystack.contains(it) }) return null
+        val promoText = if (wallet) haystack.replace(RECEIPT_SUFFIX, "") else haystack
+        if (PROMO_WORDS.any(promoText::contains)) return null
 
         // 有「支付成功」这类明确标记时，即使文案里出现「转账」也照记
         // （微信给个人收款码付款，回执里会写「转账单号」「转账时间」）；

@@ -78,9 +78,11 @@ fun HomeScreen(
     onPendingClick: () -> Unit = {},
     /** 通知使用权被系统关掉时置 true：顶上挂一条红色提醒，避免「安静失效」。 */
     notificationPermissionMissing: Boolean = false,
+    notificationDisconnected: Boolean = false,
     onOpenNotificationPermission: () -> Unit = {},
     /** 无障碍服务没开时置 true：读屏记账（微信/淘宝/京东等）是停摆的。 */
     accessibilityMissing: Boolean = false,
+    accessibilityDisconnected: Boolean = false,
     onOpenAccessibility: () -> Unit = {},
 ) {
     var hideAmounts by rememberSaveable { mutableStateOf(false) }
@@ -112,8 +114,8 @@ fun HomeScreen(
             if (notificationPermissionMissing) {
                 item(key = "perm-warning") {
                     PermissionWarningBanner(
-                        title = "通知读取权限已关闭",
-                        subtitle = "自动记账停止工作，点这里去开启",
+                        title = if (notificationDisconnected) "通知监听未连接" else "通知读取权限已关闭",
+                        subtitle = if (notificationDisconnected) "若未恢复，点此重新开关通知使用权" else "无法读取支付通知，点此开启",
                         tag = "permissionWarning",
                         onClick = onOpenNotificationPermission,
                     )
@@ -123,8 +125,8 @@ fun HomeScreen(
             if (accessibilityMissing) {
                 item(key = "access-warning") {
                     PermissionWarningBanner(
-                        title = "无障碍服务未开启",
-                        subtitle = "读屏记账停止工作（微信/淘宝/京东等），点这里去开启",
+                        title = if (accessibilityDisconnected) "无障碍服务未连接" else "无障碍服务未开启",
+                        subtitle = if (accessibilityDisconnected) "点此重新开关 AI 记账的无障碍服务" else "无法识别支付和订单页面，点此开启",
                         tag = "accessibilityWarning",
                         onClick = onOpenAccessibility,
                     )

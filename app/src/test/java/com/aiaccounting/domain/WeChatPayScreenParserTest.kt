@@ -188,6 +188,41 @@ class WeChatPayScreenParserTest {
     }
 
     @Test
+    fun `OCR 简版成功页只有商家金额和完成按钮`() {
+        val texts = listOf("10:49", "微信支付", "支 付 成 功", "青禾面馆", "￥", "１２．８０", "完成")
+        val parsed = WeChatPayScreenParser.parseOcr(texts, shanghai)
+        assertEquals(1280L, parsed?.amountCents)
+        assertEquals("青禾面馆", parsed?.merchant)
+        assertNull(parsed?.occurredAtMillis)
+    }
+
+    @Test
+    fun `OCR 丢了货币符号要有额外付款信息才认定金额`() {
+        val lines = listOf("付款成功", "青禾面馆", "12.80", "完成")
+        assertNull(WeChatPayScreenParser.parseOcr(lines))
+        assertEquals(1280L, WeChatPayScreenParser.parseOcr(lines + "付款方式 银行卡")?.amountCents)
+        assertEquals(1280L, WeChatPayScreenParser.parseOcr(listOf("支付成功", "12.80元", "完成"))?.amountCents)
+    }
+
+    @Test
+    fun `详情页识别短横线日期且时间残缺不能当成刚付款`() {
+        val lines = listOf("账单详情", "青禾面馆", "−12.80", "当前状态", "支付成功", "支付方式", "支付时间")
+        val parsed = WeChatPayScreenParser.parseOcr(lines + "2026-12-23 08:52:18", shanghai)
+        assertEquals(1280L, parsed?.amountCents)
+        assertEquals(millis(2026, 12, 23, 8, 52, 18), parsed?.occurredAtMillis)
+        assertNull(WeChatPayScreenParser.parseOcr(lines + "2026-12-23"))
+        assertNull(WeChatPayScreenParser.parse(lines + "2026年13月23日 08:52:18"))
+    }
+
+    @Test
+    fun `不能用优惠金额或失败页入账`() {
+        val base = listOf("支付成功", "青禾面馆", "¥12.80", "完成", "支付方式")
+        assertNull(WeChatPayScreenParser.parseOcr(base + "已退款"))
+        assertNull(WeChatPayScreenParser.parseOcr(base + "¥8.80"))
+        assertNull(WeChatPayScreenParser.parseOcr(listOf("支付成功", "立减¥5.00", "完成")))
+    }
+
+    @Test
     fun `OCR 收款详情页记成收入并带交易单号`() {
         val texts = listOf(
             "当前状态", "已收款",

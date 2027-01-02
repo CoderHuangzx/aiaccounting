@@ -4,6 +4,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.provider.Settings
+import com.aiaccounting.notify.PaymentNotificationService
 
 /**
  * 开机 / 覆盖安装之后把隐形锚点服务拉起来，省得每次都要先打开 App。
@@ -12,6 +13,7 @@ import android.provider.Settings
 class BootReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent?) {
+        PaymentNotificationService.reconnectIfNeeded(context)
         if (!Settings.canDrawOverlays(context)) return
         runCatching {
             context.startForegroundService(Intent(context, OverlayAnchorService::class.java))

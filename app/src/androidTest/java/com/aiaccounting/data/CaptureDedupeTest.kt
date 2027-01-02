@@ -8,6 +8,8 @@ import com.aiaccounting.data.local.AppDatabase
 import com.aiaccounting.domain.TxSource
 import com.aiaccounting.domain.TxType
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Before
@@ -67,6 +69,16 @@ class CaptureDedupeTest {
         capture(amount = 2590, at = at + 42 * 60_000L, merchant = null, note = "读屏：订单已完成")
 
         assertEquals(1, repository.transactionCount())
+    }
+
+    @Test
+    fun 并发通知和截图只产生同一条待确认() = runBlocking {
+        val results = List(8) { index ->
+            async { capture(12500, 1_795_514_540_421L + index, "商家$index") }
+        }.awaitAll()
+        assertEquals(1, results.distinct().size)
+        assertEquals(1, repository.transactionCount())
+        assertEquals("PENDING", repository.pendingList().single().status)
     }
 
     @Test

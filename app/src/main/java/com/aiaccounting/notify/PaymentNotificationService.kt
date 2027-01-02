@@ -1,10 +1,15 @@
 package com.aiaccounting.notify
 
 import android.app.Notification
+import android.content.ComponentName
+import android.content.Context
+import android.os.SystemClock
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
+import androidx.core.app.NotificationCompat
 import com.aiaccounting.AccountingApp
 import com.aiaccounting.data.AutoSourceSettings
+import com.aiaccounting.data.HealthChecks
 import com.aiaccounting.domain.PaymentParser
 import com.aiaccounting.domain.TxSource
 import com.aiaccounting.overlay.OverlayAnchor
@@ -32,6 +37,7 @@ class PaymentNotificationService : NotificationListenerService() {
      */
     override fun onListenerConnected() {
         super.onListenerConnected()
+        HealthChecks.listenerConnected.value = true
 
         // 系统把监听器重新绑上来了 → 顺手把隐形锚点也挂回去。
         // App 被划掉、进程被回收后，这条路径是「在其他应用上层」状态恢复的关键。
@@ -43,6 +49,17 @@ class PaymentNotificationService : NotificationListenerService() {
                 if (sbn.postTime >= cutoff) handle(sbn)
             }
         }
+    }
+
+    override fun onListenerDisconnected() {
+        super.onListenerDisconnected()
+        HealthChecks.listenerConnected.value = false
+        reconnectIfNeeded(this)
+    }
+
+    override fun onDestroy() {
+        HealthChecks.listenerConnected.value = false
+        super.onDestroy()
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
@@ -60,10 +77,7 @@ class PaymentNotificationService : NotificationListenerService() {
         // 用户关掉这个来源就彻底不处理：不解析、不留日志、不生成记录
         if (!AutoSourceSettings(this).isChannelEnabled(PaymentParser.channelOf(packageName))) return
 
-        val extras = notification.extras
-        val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()
-        val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()
-            ?: extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()
+        val (title, text) = notificationContent(notification, PaymentParser.channelOf(packageName))
         if (title.isNullOrBlank() && text.isNullOrBlank()) return
 
         val parsed = PaymentParser.parse(packageName, title, text)
@@ -100,7 +114,7 @@ class PaymentNotificationService : NotificationListenerService() {
                         amountCents = parsed.amountCents,
                         categoryId = categoryId,
                         accountId = accountId,
-                        occurredAt = System.currentTimeMillis(),
+                        occurredAt = sbn.postTime,
                         merchant = parsed.merchant,
                         note = null,
                         source = TxSource.NOTIFICATION,
@@ -117,6 +131,39 @@ class PaymentNotificationService : NotificationListenerService() {
                     )
                 }
             }
+        }
+    }
+    internal companion object {
+        private var lastReconnect: Long? = null
+
+        /** 只向系统请求重新绑定已获授权的服务，避免断连回调循环。 */
+        fun reconnectIfNeeded(context: Context) {
+            if (HealthChecks.listenerConnected.value || !HealthChecks.notificationListenerEnabled(context)) return
+            val now = SystemClock.elapsedRealtime()
+            if (lastReconnect?.let { now - it < 30_000L } == true) return
+            lastReconnect = now
+            runCatching {
+                requestRebind(ComponentName(context, PaymentNotificationService::class.java))
+            }
+        }
+
+        /** 钱包可能把金额放在展开正文里。消息列表只读最新项，避免把多条历史消息拼成一笔。 */
+        fun notificationContent(notification: Notification, channel: PaymentParser.Channel): Pair<String?, String?> {
+            val extras = notification.extras
+            fun field(key: String) = extras.getCharSequence(key)?.toString()?.takeIf { it.isNotBlank() }
+            val title = field(Notification.EXTRA_TITLE)
+            val text = field(Notification.EXTRA_TEXT)
+            val big = field(Notification.EXTRA_BIG_TEXT)
+            if (channel != PaymentParser.Channel.WECHAT && channel != PaymentParser.Channel.ALIPAY) {
+                return title to (text ?: big)
+            }
+            val lastMessage = runCatching {
+                NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(notification)
+                    ?.messages?.lastOrNull()?.text?.toString()
+            }.getOrNull()?.takeIf { it.isNotBlank() }
+            val lastLine = extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)
+                ?.lastOrNull()?.toString()?.takeIf { it.isNotBlank() }
+            return (title ?: field(Notification.EXTRA_TITLE_BIG)) to (lastMessage ?: lastLine ?: big ?: text)
         }
     }
 }

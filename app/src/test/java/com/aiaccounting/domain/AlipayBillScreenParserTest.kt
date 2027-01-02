@@ -80,4 +80,38 @@ class AlipayBillScreenParserTest {
         assertEquals("杭州乐刻网络技术有限公司", parsed?.merchant)
         assertEquals(14300L, parsed?.amountCents)
     }
+
+    @Test
+    fun `交易详情支持拆分的金额节点和不同时间标签`() {
+        val lines = listOf("交易详情", "－", "￥", "1,234.50", "付款成功", "支付方式：花呗",
+            "交易时间", "2026年12月28日", "10:28:32", "收款方：青禾面馆")
+        val parsed = AlipayBillScreenParser.parse(lines, shanghai)
+        assertEquals(123450L, parsed?.amountCents)
+        assertEquals("青禾面馆", parsed?.merchant)
+        assertEquals(millis(2026, 12, 28, 10, 28, 32), parsed?.occurredAtMillis)
+    }
+
+    @Test
+    fun `付款结果页允许实付金额和独立完成按钮`() {
+        val lines = listOf("支付成功", "青禾面馆", "￥12.80", "完成")
+        val parsed = AlipayBillScreenParser.parse(lines, shanghai)
+        assertEquals(1280L, parsed?.amountCents)
+        assertEquals("青禾面馆", parsed?.merchant)
+        assertEquals(TxType.EXPENSE, parsed?.type)
+        assertNull(parsed?.occurredAtMillis)
+        assertEquals(1280L, AlipayBillScreenParser.parse(
+            listOf("付款成功", "订单金额￥15.00", "实付金额", "12.80元", "付款方式", "花呗", "完成"),
+        )?.amountCents)
+    }
+
+    @Test
+    fun `付款结果页拦截聊天营销退款及金额不明确的页面`() {
+        val base = listOf("支付成功", "￥12.80", "完成")
+        for (suffix in listOf("退款中", "收款成功", "支付失败", "待支付", "￥88.00", "账单详情", "支付时间")) {
+            assertNull(suffix, AlipayBillScreenParser.parse(base + suffix))
+        }
+        assertNull(AlipayBillScreenParser.parse(listOf("支付成功了吗？", "￥12.80", "完成")))
+        assertNull(AlipayBillScreenParser.parse(listOf("支付成功", "领取优惠券￥8.00", "完成")))
+        assertNull(AlipayBillScreenParser.parse(listOf("支付成功", "￥12.80")))
+    }
 }

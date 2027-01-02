@@ -111,6 +111,27 @@ class PaymentParserTest {
     }
 
     @Test
+    fun `钱包回执允许点击查看详情尾句和全角金额`() {
+        val wx = parseWeChat("微信支付", "支付凭证，支付金额：￥１２．８０，点击查看详情")
+        assertEquals(1280L, wx?.amountCents)
+        assertEquals(TxType.EXPENSE, wx?.type)
+        val ali = parseAlipay("交易提醒", "您有一笔12.80元的支出，点击查看账单详情")
+        assertEquals(1280L, ali?.amountCents)
+        assertEquals(TxType.EXPENSE, ali?.type)
+        assertNull(parseAlipay("支付宝", "消费满30元，点击查看优惠"))
+        assertNull(parseAlipay("支付宝", "消费满30元，点击查看详情"))
+    }
+
+    @Test
+    fun `自动扣费只认确定扣款的通知`() {
+        assertEquals(350L, parseAlipay("扣款通知", "自动扣款成功3.50元")?.amountCents)
+        assertEquals(350L, parseWeChat("微信支付", "已扣费3.50元，点击查看详情")?.amountCents)
+        assertNull(parseAlipay("支付宝", "您有一笔3.50元的扣款即将发生"))
+        assertNull(parseWeChat("微信支付", "自动扣费提醒，预计扣款3.50元"))
+        assertNull(parseWeChat("小王", "支付成功了吗？¥3.50"))
+    }
+
+    @Test
     fun `支付宝收款算收入`() {
         val parsed = parseAlipay("支付宝", "你收到一笔转账，收款1,234.50元")
         // 转账属于放过词，这里应为 null

@@ -23,6 +23,16 @@ class WeChatCaptureGateTest {
     }
 
     @Test
+    fun `有单号的隔夜详情可补记但最多24小时`() {
+        val no = "4500000000000000000000000000"
+        assertTrue(WeChatCaptureGate.isRecent(now - 13 * 60 * minute, now, no))
+        assertTrue(WeChatCaptureGate.isRecent(now - 24 * 60 * minute, now, no))
+        assertFalse(WeChatCaptureGate.isRecent(now - 24 * 60 * minute - 1, now, no))
+        assertFalse(WeChatCaptureGate.isRecent(now - 13 * 60 * minute, now, "12345"))
+        assertFalse(WeChatCaptureGate.isRecent(now + 6 * minute, now, no))
+    }
+
+    @Test
     fun `时间离谱地指向未来时不记`() {
         assertTrue(WeChatCaptureGate.isRecent(now + 4 * minute, now))
         assertFalse(WeChatCaptureGate.isRecent(now + 6 * minute, now))

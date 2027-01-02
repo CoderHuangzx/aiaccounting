@@ -1,6 +1,5 @@
 package com.aiaccounting.domain
 
-import java.time.LocalDateTime
 import java.time.ZoneId
 
 /**
@@ -56,7 +55,7 @@ object WeChatPayScreenParser {
     private val SIGNED_AMOUNT = Regex("""(?<![0-9])[-+]\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)""")
     private val PAYEE = Regex("""(?:付款|转账)\s*-?\s*给\s*([^\s，。]{1,20})""")
 
-    private val TRADE_NO = Regex("""(?:交易单号|转账单号):?([0-9]{10,40})""")
+    private val TRADE_NO = Regex("""(?:交易单号|转账单号):?([0-9]{10,40})$""")
 
     /**
      * 账单详情是两列布局，ML Kit 会把左列标签和右列值分到不同 block，
@@ -64,18 +63,17 @@ object WeChatPayScreenParser {
      */
     private val LONG_NUMBER = Regex("""[0-9]{20,40}""")
 
-    private val PAY_TIME = Regex(
-        """(?:支付时间|转账时间|收款时间):?(20\d{2})年(\d{1,2})月(\d{1,2})日(\d{1,2}):(\d{2})(?::(\d{2}))?""",
-    )
-    /** OCR 会把「间」读成「闻」之类的字；详情页上带年月日时分秒的就是这一笔的支付时间，兜底直接认它。 */
-    private val ANY_DATE_TIME = Regex("""(20\d{2})年(\d{1,2})月(\d{1,2})日(\d{1,2}):(\d{2})(?::(\d{2}))?""")
+    fun parse(texts: List<String>, zone: ZoneId = ZoneId.systemDefault()): Result? =
+        parsePage(texts, zone, viaOcr = false)
 
-    fun parse(texts: List<String>, zone: ZoneId = ZoneId.systemDefault()): Result? {
-        val spaced = normalize(texts.joinToString(" "))
-        // OCR 偶尔会在汉字之间插空格（「支 付 成 功」），关键词和数字匹配都按去空白文本走
-        val all = spaced.filterNot { it.isWhitespace() }
+    fun parseOcr(texts: List<String>, zone: ZoneId = ZoneId.systemDefault()): Result? =
+        parsePage(texts, zone, viaOcr = true)
 
-        // 广告一律放过
+    private fun parsePage(texts: List<String>, zone: ZoneId, viaOcr: Boolean): Result? {
+        val lines = PaymentScreenText.lines(texts)
+        val spaced = lines.joinToString(" ")
+        val all = PaymentScreenText.compact(spaced)
+        if (PaymentScreenText.rejected(all)) return null
         if (listOf("立减", "优惠券", "红包已过期", "推荐").any { all.contains(it) }) return null
 
         val expense = EXPENSE_WORDS.any { all.contains(it) }
@@ -86,16 +84,21 @@ object WeChatPayScreenParser {
             income -> TxType.INCOME
             else -> return null
         }
-        if (PAGE_WORDS.none { all.contains(it) }) return null
+        val success = PaymentScreenText.isSuccessPage(lines)
+        if (!success && PAGE_WORDS.none(all::contains) && !PaymentScreenText.hasMethod(all)) return null
+        if (viaOcr && !success && !looksLikePaymentPage(all)) return null
 
-        // 金额用保留空白的文本匹配：否则上一行交易单号的末位数字会紧贴 '-3.50'，被负向后顾误伤
-        val amountText = AMOUNT.find(spaced)?.groupValues?.get(1)
-            ?: SIGNED_AMOUNT.find(spaced)?.groupValues?.get(1)
-            ?: return null
-        val cents = parseCents(amountText) ?: return null
-        if (cents <= 0 || cents > 100_000_000L) return null
-
-        val merchant = if (type == TxType.EXPENSE) extractPayee(texts, spaced) else null
+        val paidAt = PaymentScreenText.paidAt(lines, zone)
+        // 详情页的时间没读全时不能用当前时间，否则会把旧账单记成新消费。
+        if (paidAt == null && (all.contains("当前状态") || all.contains("交易单号") ||
+                all.contains("转账单号") || all.contains("交易详情") ||
+                (expense && all.contains("账单详情")) || all.contains("支付时间") ||
+                all.contains("转账时间") || all.contains("收款时间"))
+        ) return null
+        val cents = PaymentScreenText.amountCents(
+            lines, type = type, allowDecimal = success && PaymentScreenText.hasMethod(all),
+        ) ?: return null
+        val merchant = if (type == TxType.EXPENSE) extractPayee(lines, spaced) else null
         return Result(
             amountCents = cents,
             type = type,
@@ -105,24 +108,25 @@ object WeChatPayScreenParser {
             } else {
                 "微信收款 ¥" + formatCents(cents)
             },
-            occurredAtMillis = parseTime(all, zone),
-            tradeNo = TRADE_NO.find(all)?.groupValues?.get(1)
-                ?: LONG_NUMBER.find(all)?.value,
+            occurredAtMillis = paidAt,
+            tradeNo = tradeNo(lines),
         )
     }
 
-    /**
-     * 截屏 OCR 专用的入口：比读屏多一道「这真的是支付页」的闸。
-     *
-     * 无障碍文本只来自当前窗口的控件，误触概率低；OCR 会把聊天、朋友圈里的字也读出来，
-     * 所以必须看到账单详情页的强特征（交易单号 / 当前状态 + 支付信息 + 状态词）才认。
-     */
-    fun parseOcr(texts: List<String>, zone: ZoneId = ZoneId.systemDefault()): Result? {
-        val compact = normalize(texts.joinToString(" ")).filterNot { it.isWhitespace() }
-        if (!looksLikePaymentPage(compact)) return null
-        return parse(texts, zone)
+    private fun tradeNo(lines: List<String>): String? {
+        val fields = lines.map(PaymentScreenText::compact)
+        fields.forEachIndexed { index, field ->
+            val labelled = if (field.trimEnd(':') in listOf("交易单号", "转账单号")) {
+                field + fields.getOrNull(index + 1).orEmpty()
+            } else field
+            TRADE_NO.matchEntire(labelled)?.let { return it.groupValues[1] }
+        }
+        // 不能在去掉行边界的全文上找长数字，会把连续两行单号拼在一起。
+        if (fields.any { it.startsWith("商户单号") || it.startsWith("商户單号") }) return null
+        return fields.filter(LONG_NUMBER::matches).distinct().singleOrNull()
     }
 
+    /** 非简版成功页的截图还要有账单字段，避免把聊天内容当成回执。 */
     private fun looksLikePaymentPage(compact: String): Boolean {
         // 账单 / 转账详情页独有：有交易单号，或「当前状态」配时间/方式字段
         if (compact.contains("交易单号") || compact.contains("转账单号")) return true
@@ -141,7 +145,7 @@ object WeChatPayScreenParser {
         PAYEE.find(all)?.groupValues?.get(1)?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
 
         val amountIndex = texts.indexOfFirst { line ->
-            val compact = normalize(line).filterNot { it.isWhitespace() }
+            val compact = PaymentScreenText.compact(line)
             AMOUNT.containsMatchIn(compact) || SIGNED_AMOUNT.containsMatchIn(compact)
         }
         if (amountIndex > 0) {
@@ -152,7 +156,7 @@ object WeChatPayScreenParser {
         // 上面那行不像商户名时，再整页找一遍「看着像名字」的行。
         texts.forEach { line ->
             val candidate = line.trim()
-            val compact = normalize(candidate).filterNot { it.isWhitespace() }
+            val compact = PaymentScreenText.compact(candidate)
             if (AMOUNT.containsMatchIn(compact) || SIGNED_AMOUNT.containsMatchIn(compact)) return@forEach
             if (isPlausibleName(candidate)) return candidate.take(20)
         }
@@ -161,45 +165,14 @@ object WeChatPayScreenParser {
 
     private fun isPlausibleName(text: String): Boolean {
         if (text.length !in 1..20) return false
-        if (text.any { it.isDigit() }) return false
-        if (text.contains("¥") || text.contains("￥")) return false
+        if (text.any { it.isDigit() } && text.none { it in '一'..'龥' }) return false
+        if (text.contains("¥") || text.contains("￥") || text.none { it.isLetter() }) return false
         val noise = listOf(
-            "支付", "交易", "订单", "查看", "留言", "完成", "零钱", "状态", "方式",
+            "支付", "付款", "账单", "微信", "交易", "订单", "查看", "留言", "完成", "零钱", "状态", "方式",
             "VPN", "5G", "4G", "WiFi", "WLAN", "VoLTE",
         )
-        return noise.none { text.contains(it) }
-    }
-
-    private fun parseCents(raw: String): Long? {
-        val cleaned = raw.replace(",", "").trim()
-        val value = cleaned.toDoubleOrNull() ?: return null
-        return Math.round(value * 100)
-    }
-
-    /** 把 OCR 常见的全角/Unicode 符号统一成规则里用的半角符号。 */
-    private fun normalize(text: String): String = text
-        .replace('−', '-')
-        .replace('–', '-')
-        .replace('—', '-')
-        .replace('－', '-')
-        .replace('﹣', '-')
-        .replace('＋', '+')
-        .replace('：', ':')
-        .replace('\u00A0', ' ')
-
-    private fun parseTime(compact: String, zone: ZoneId): Long? {
-        val match = PAY_TIME.find(compact) ?: ANY_DATE_TIME.find(compact) ?: return null
-        val g = match.groupValues
-        return runCatching {
-            LocalDateTime.of(
-                g[1].toInt(),
-                g[2].toInt(),
-                g[3].toInt(),
-                g[4].toInt(),
-                g[5].toInt(),
-                g[6].ifEmpty { "0" }.toInt(),
-            ).atZone(zone).toInstant().toEpochMilli()
-        }.getOrNull()
+        val compact = PaymentScreenText.compact(text)
+        return compact != "X" && noise.none(compact::contains)
     }
 
     private fun formatCents(cents: Long): String {

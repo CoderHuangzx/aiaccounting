@@ -456,11 +456,12 @@ class AccountingRepository(
         note: String? = null,
         source: TxSource = TxSource.NOTIFICATION,
         tradeNo: String? = null,
-    ): Long {
+    ): Long = db.withTransaction {
+        // 通知和 OCR 可能同时到达，判重和插入必须在同一个事务里完成。
         val key = tradeNo?.let { DedupKey.fromChannel(it) }
             ?: DedupKey.fallback(amountCents, occurredAt, merchant)
 
-        transactionDao.findByDedupKey(key)?.let { return it.id }
+        transactionDao.findByDedupKey(key)?.let { return@withTransaction it.id }
 
         // 第二道判重：同一笔订单可能被通知和读屏各抓一次（商户名不同、时间差几十分钟），
         // 光靠指纹拦不住，这里按「金额 + 2 小时窗 + 自动来源」再兜一次。
@@ -468,9 +469,9 @@ class AccountingRepository(
             amount = amountCents,
             from = occurredAt - CROSS_SOURCE_WINDOW_MS,
             to = occurredAt + CROSS_SOURCE_WINDOW_MS,
-        )?.let { return it.id }
+        )?.let { return@withTransaction it.id }
 
-        return transactionDao.insert(
+        transactionDao.insert(
             TransactionEntity(
                 type = type.name,
                 amountCents = amountCents,

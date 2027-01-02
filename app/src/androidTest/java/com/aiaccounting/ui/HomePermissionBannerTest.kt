@@ -43,6 +43,23 @@ class HomePermissionBannerTest {
     }
 
     @Test
+    fun 已授权未连接时显示服务状态() {
+        composeRule.setContent {
+            AIAccountingTheme {
+                HomeScreen(
+                    state = HomeUiState(),
+                    notificationPermissionMissing = true,
+                    notificationDisconnected = true,
+                    accessibilityMissing = true,
+                    accessibilityDisconnected = true,
+                )
+            }
+        }
+        composeRule.onNodeWithText("通知监听未连接").assertIsDisplayed()
+        composeRule.onNodeWithText("无障碍服务未连接").assertIsDisplayed()
+    }
+
+    @Test
     fun 权限正常时不显示红条() {
         content(missing = false)
 

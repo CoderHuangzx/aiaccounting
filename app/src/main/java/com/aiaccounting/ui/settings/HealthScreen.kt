@@ -84,24 +84,24 @@ fun HealthContent(
         HealthCard {
             HealthRow(
                 title = "通知读取权限",
-                detail = if (snapshot.notificationListenerEnabled) {
-                    "已开启，能接收支付通知"
-                } else {
-                    "未开启 —— 自动记账完全失效"
+                detail = when {
+                    !snapshot.notificationListenerEnabled -> "未开启，无法读取支付通知"
+                    !snapshot.listenerConnected -> "已授权但未连接，若未恢复请重新开关通知使用权"
+                    else -> "已连接，能接收支付通知"
                 },
-                ok = snapshot.notificationListenerEnabled,
+                ok = snapshot.notificationListenerEnabled && snapshot.listenerConnected,
                 onClick = onOpenNotificationAccess,
                 tag = "healthNotification",
             )
             HealthDivider()
             HealthRow(
                 title = "读屏记账（下单即记）",
-                detail = if (snapshot.accessibilityEnabled) {
-                    "已开启，能识别订单页"
-                } else {
-                    "未开启 —— 抓不到 App 内下单；覆盖安装后需重新授权"
+                detail = when {
+                    !snapshot.accessibilityEnabled -> "未开启，无法读取支付和订单页面"
+                    !snapshot.readerConnected -> "已授权但未连接，请重新开关 AI 记账的无障碍服务"
+                    else -> "已连接，能识别支付和订单页面"
                 },
-                ok = snapshot.accessibilityEnabled,
+                ok = snapshot.accessibilityEnabled && snapshot.readerConnected,
                 onClick = onOpenAccessibility,
                 tag = "healthAccessibility",
             )

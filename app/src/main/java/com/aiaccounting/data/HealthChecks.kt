@@ -1,8 +1,13 @@
 package com.aiaccounting.data
 
+import android.app.NotificationManager
+import android.content.ComponentName
 import android.content.Context
+import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
+import com.aiaccounting.notify.PaymentNotificationService
+import kotlinx.coroutines.flow.MutableStateFlow
 
 /**
  * 运行状态自检。
@@ -21,12 +26,14 @@ data class HealthSnapshot(
     val lastCaptureAt: Long?,
     /** 最近一次云备份时间，null 表示还没备份过。 */
     val lastBackupAt: Long?,
+    val listenerConnected: Boolean = notificationListenerEnabled,
+    val readerConnected: Boolean = accessibilityEnabled,
 ) {
     /** 有问题的事项数量，0 表示全部就绪。 */
     val issueCount: Int
         get() = listOf(
-            notificationListenerEnabled,
-            accessibilityEnabled,
+            notificationListenerEnabled && listenerConnected,
+            accessibilityEnabled && readerConnected,
             overlayGranted,
             batteryUnrestricted,
             notificationsAllowed,
@@ -35,7 +42,9 @@ data class HealthSnapshot(
 
 object HealthChecks {
 
-    private const val SECURE_NOTIFICATION_LISTENERS = "enabled_notification_listeners"
+    // 两个服务与界面在同一进程。进程重启后等待系统的连接回调，不能沿用上次状态。
+    internal val listenerConnected = MutableStateFlow(false)
+    internal val readerConnected = MutableStateFlow(false)
     private const val SECURE_ACCESSIBILITY = "enabled_accessibility_services"
 
     fun snapshot(context: Context, lastCaptureAt: Long?, lastBackupAt: Long?): HealthSnapshot =
@@ -47,6 +56,8 @@ object HealthChecks {
             notificationsAllowed = notificationsAllowed(context),
             lastCaptureAt = lastCaptureAt,
             lastBackupAt = lastBackupAt,
+            listenerConnected = listenerConnected.value,
+            readerConnected = readerConnected.value,
         )
 
     /** App 自己发通知的权限（Android 13+ 是运行时权限）。 */
@@ -59,8 +70,16 @@ object HealthChecks {
     }
 
     /** 「通知使用权」是否给了本 App。 */
-    fun notificationListenerEnabled(context: Context): Boolean =
-        secureSetting(context, SECURE_NOTIFICATION_LISTENERS)?.contains(context.packageName) == true
+    fun notificationListenerEnabled(context: Context): Boolean = runCatching {
+        val component = ComponentName(context, PaymentNotificationService::class.java)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            context.getSystemService(NotificationManager::class.java)
+                ?.isNotificationListenerAccessGranted(component) == true
+        } else {
+            secureSetting(context, "enabled_notification_listeners")?.split(':')
+                ?.any { ComponentName.unflattenFromString(it) == component } == true
+        }
+    }.getOrDefault(false)
 
     /** 无障碍服务是否启用（覆盖安装后系统会自动关掉它）。 */
     fun accessibilityEnabled(context: Context): Boolean =

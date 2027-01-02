@@ -20,7 +20,7 @@ enum class AutoSource(val key: String, val label: String, val detail: String) {
     ACCESSIBILITY(
         "accessibility",
         "读屏 / 截屏记账（下单即记）",
-        "读订单页；微信 8.0.81+ 自动截屏 OCR（本机识别，不联网）",
+        "读订单页，微信和支付宝支付页可截屏识别（仅在本机处理）",
     ),
 }
 
