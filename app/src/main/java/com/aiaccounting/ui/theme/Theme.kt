@@ -14,18 +14,18 @@ import androidx.compose.ui.unit.sp
 import com.aiaccounting.R
 
 // ── 品牌色：参考图是「浅蓝底 + 纯白卡片 + 亮蓝强调」 ──────────────────────
-val BrandBlue = Color(0xFF2F6BFF)
-val BrandBlueDeep = Color(0xFF1B4BD8)
-val BrandBlueSoft = Color(0xFFE7F0FF)
-val BrandBlueSofter = Color(0xFFF3F7FF)
-val PageBg = Color(0xFFEFF4FF)
+val BrandBlue = Color(0xFF285FEB)
+val BrandBlueDeep = Color(0xFF204CCA)
+val BrandBlueSoft = Color(0xFFE5EDFF)
+val BrandBlueSofter = Color(0xFFEEF3FF)
+val PageBg = Color(0xFFF4F6FB)
 val CardBg = Color(0xFFFFFFFF)
-val TextMain = Color(0xFF151A23)
-val TextSub = Color(0xFF98A2B3)
-val TextFaint = Color(0xFFC3CAD6)
-val IncomeGreen = Color(0xFF12B76A)
-val AlertRed = Color(0xFFF04438)
-val HairLine = Color(0xFFEFF2F7)
+val TextMain = Color(0xFF18243D)
+val TextSub = Color(0xFF5E6D87)
+val TextFaint = Color(0xFF78859E)
+val IncomeGreen = Color(0xFF008669)
+val AlertRed = Color(0xFFCF4038)
+val HairLine = Color(0xFFE9EDF5)
 val TrackBg = Color(0xFFEDF2FA)
 
 /**

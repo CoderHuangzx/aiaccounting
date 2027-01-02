@@ -71,7 +71,7 @@ fun HealthContent(
                 text = if (snapshot.issueCount == 0) {
                     "全部就绪，自动记账在正常工作"
                 } else {
-                    "有 ${snapshot.issueCount} 项未就绪，自动记账可能悄悄失效"
+                    "有 ${snapshot.issueCount} 项需检查，自动记账可能受影响"
                 },
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Medium,
@@ -170,8 +170,8 @@ fun HealthContent(
             text = "开启自动记账后，系统约每 15 分钟检查一次，省电模式可能延迟。" +
                 "通知监听掉线会尝试重连，无障碍断开需手动重启。" +
                 "小米手机建议允许自启动，强行停止后请重新打开应用。",
-            fontSize = 11.sp,
-            color = TextFaint,
+            fontSize = 12.sp,
+            color = TextSub,
             lineHeight = 16.sp,
             modifier = Modifier.padding(horizontal = 20.dp),
         )

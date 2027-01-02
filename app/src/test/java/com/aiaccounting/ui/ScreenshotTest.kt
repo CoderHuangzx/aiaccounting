@@ -14,6 +14,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.Alignment
 import com.aiaccounting.data.HealthSnapshot
+import com.aiaccounting.data.SeedData
+import com.aiaccounting.ui.inbox.CategoryReview
 import com.aiaccounting.data.local.AccountEntity
 import com.aiaccounting.data.local.CategoryEntity
 import com.aiaccounting.domain.HomeGrouper
@@ -88,8 +90,10 @@ class ScreenshotTest {
     private val samples: List<Tx> = listOf(
         tx(1, TxType.EXPENSE, 2_750, today, 17, 42, 1, "餐饮", "🍜", "小厨娘淮扬菜（首蓿园光华路店）"),
         tx(2, TxType.EXPENSE, 2_469, today, 11, 11, 1, "餐饮", "🍜", "张正发茶餐厅（南京孝陵卫店）"),
-        tx(3, TxType.EXPENSE, 2_290, today.minusDays(1), 20, 45, 3, "购物", "🛍️", "美团外卖", source = TxSource.NOTIFICATION),
-        tx(4, TxType.EXPENSE, 2_220, today.minusDays(1), 11, 8, 3, "购物", "🛍️", "美团外卖", source = TxSource.NOTIFICATION),
+        tx(3, TxType.EXPENSE, 2_290, today.minusDays(1), 20, 45, 103, "外卖", "🛵", "美团外卖", source = TxSource.NOTIFICATION)
+            .copy(parentCategoryName = "餐饮", parentCategoryEmoji = "🍜"),
+        tx(4, TxType.EXPENSE, 2_220, today.minusDays(1), 11, 8, 103, "外卖", "🛵", "美团外卖", source = TxSource.NOTIFICATION)
+            .copy(parentCategoryName = "餐饮", parentCategoryEmoji = "🍜"),
         tx(5, TxType.EXPENSE, 8_840, today.minusDays(2), 19, 2, 4, "日用", "🧻", "盒马鲜生"),
         tx(6, TxType.EXPENSE, 1_860, today.minusDays(4), 8, 30, 2, "交通", "🚌", "滴滴出行"),
         tx(7, TxType.EXPENSE, 3_500, today.minusDays(5), 21, 10, 5, "娱乐", "🎮", "网易云音乐", note = "年费会员"),
@@ -123,7 +127,7 @@ class ScreenshotTest {
         paparazzi.snapshot(name = "home") {
             AIAccountingTheme {
                 AppFrame(selectedTab = 0) { modifier ->
-                    HomeScreen(state = state, modifier = modifier)
+                    HomeScreen(state = state, modifier = modifier, pendingCount = 3)
                 }
             }
         }
@@ -241,7 +245,7 @@ class ScreenshotTest {
                     recordCount = 42,
                     pendingCount = 3,
                     webDavConfigured = true,
-                    versionName = "0.2.5",
+                    versionName = "0.2.6",
                     message = null,
                     onBack = {},
                     onExport = {},
@@ -283,6 +287,22 @@ class ScreenshotTest {
             }
         }
     }
+    @Test
+    fun smartCategory() {
+        val parents = SeedData.expenseCategories.mapIndexed { index, row -> row.copy(id = index + 1L) }
+        val drinks = SeedData.subCategories.getValue("餐饮").mapIndexed { index, (name, emoji) ->
+            CategoryEntity(id = index + 100L, name = name, emoji = emoji, kind = "EXPENSE", parentId = 1)
+        }
+        val tx = tx(42, TxType.EXPENSE, 1390, today, 9, 30, 105, "饮品", "☕", "瑞幸咖啡")
+        paparazzi.snapshot(name = "smart_category") {
+            AIAccountingTheme {
+                Box(Modifier.fillMaxSize().background(PageBg), contentAlignment = Alignment.Center) {
+                    CategoryReview(tx, parents + drinks, {}, { _, _ -> })
+                }
+            }
+        }
+    }
+
     @Test
     fun health() {
         paparazzi.snapshot(name = "health") {

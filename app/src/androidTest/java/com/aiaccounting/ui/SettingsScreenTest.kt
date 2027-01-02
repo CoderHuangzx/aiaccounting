@@ -94,9 +94,12 @@ class SettingsScreenTest {
     }
 
     @Test
-    fun 主页只保留三个入口() {
+    fun 主页按记账偏好和数据维护分组() {
         content()
 
+        composeRule.onNodeWithText("记账偏好").assertIsDisplayed()
+        composeRule.onNodeWithText("3 笔待确认").assertIsDisplayed()
+        composeRule.onNodeWithText("数据与维护").assertIsDisplayed()
         composeRule.onNodeWithText("自动记账").assertIsDisplayed()
         composeRule.onNodeWithText("导入数据").assertIsDisplayed()
         composeRule.onNodeWithText("导出数据").assertIsDisplayed()
@@ -196,7 +199,7 @@ class SettingsScreenTest {
         composeRule.onNodeWithText("运行状态").performClick()
 
         // 电池白名单是唯一未就绪项 → 应提示 1 项未就绪
-        composeRule.onNodeWithText("有 1 项未就绪，自动记账可能悄悄失效").assertIsDisplayed()
+        composeRule.onNodeWithText("有 1 项需检查，自动记账可能受影响").assertIsDisplayed()
         composeRule.onNodeWithTag("healthNotification").assertIsDisplayed()
         composeRule.onNodeWithTag("healthAccessibility").assertIsDisplayed()
         composeRule.onNodeWithTag("healthBattery").assertIsDisplayed()

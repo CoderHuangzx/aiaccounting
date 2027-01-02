@@ -37,6 +37,9 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -54,9 +57,7 @@ import com.aiaccounting.ui.components.SoftCard
 import com.aiaccounting.ui.components.SourceChip
 import com.aiaccounting.ui.theme.AlertRed
 import com.aiaccounting.ui.theme.BrandBlue
-import com.aiaccounting.ui.theme.AlertRed
 import com.aiaccounting.ui.theme.BrandBlueDeep
-import com.aiaccounting.ui.theme.AlertRed
 import com.aiaccounting.ui.theme.BrandBlueSofter
 import com.aiaccounting.ui.theme.HairLine
 import com.aiaccounting.ui.theme.IncomeGreen
@@ -90,6 +91,7 @@ fun HomeScreen(
     Column(modifier = modifier.fillMaxSize()) {
         // 顶栏固定在列表上方，滚动时始终可见
         HomeTopBar(
+            month = state.summary.monthLabel,
             onSettingsClick = onSettingsClick,
             modifier = Modifier.padding(horizontal = 16.dp),
         )
@@ -157,10 +159,10 @@ fun HomeScreen(
                 state.sections.forEach { section ->
                     // 一天一张卡，卡内用细分割线分行（参考图的排版）
                     item(key = "day-${section.date}") {
-                        DayHeader(section)
+                        DayHeader(section, hideAmounts)
                     }
                     item(key = "card-${section.date}") {
-                        DayCard(section = section, onTxClick = onTxClick)
+                        DayCard(section, hideAmounts, onTxClick)
                     }
                 }
             }
@@ -170,31 +172,29 @@ fun HomeScreen(
 
 @Composable
 private fun HomeTopBar(
+    month: String,
     onSettingsClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(top = 6.dp, bottom = 6.dp),
-        contentAlignment = Alignment.Center,
+    Row(
+        modifier = modifier.fillMaxWidth().padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(
-            text = "记账",
-            fontSize = 19.sp,
-            fontWeight = FontWeight.Bold,
-            color = TextMain,
-        )
+        Text("我的账本", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = TextMain)
+        if (month.isNotBlank()) {
+            Spacer(Modifier.width(10.dp))
+            Text(month, fontSize = 12.sp, color = TextSub)
+        }
+        Spacer(Modifier.weight(1f))
         Box(
             modifier = Modifier
-                .align(Alignment.CenterEnd)
                 .testTag("homeSettings")
+                .semantics { contentDescription = "设置" }
                 .clip(CircleShape)
+                .background(Color.White)
                 .clickable { onSettingsClick() }
-                .padding(6.dp),
-        ) {
-            HexagonGlyph(color = BrandBlue)
-        }
+                .padding(10.dp),
+        ) { HexagonGlyph(color = TextMain) }
     }
 }
 
@@ -209,30 +209,30 @@ private fun HomeHeader(
             .fillMaxWidth()
             .clip(RoundedCornerShape(22.dp))
             .background(
-                Brush.linearGradient(
-                    colors = listOf(Color(0xFF4C85FF), Color(0xFF2A5BF0)),
-                    start = Offset.Zero,
-                    end = Offset(1200f, 700f),
+                Brush.horizontalGradient(
+                    colors = listOf(Color(0xFF1749CE), Color(0xFF2968EF), Color(0xFF4779F9)),
                 ),
             ),
     ) {
         Canvas(modifier = Modifier.matchParentSize()) {
-            drawCircle(
-                color = Color.White.copy(alpha = 0.08f),
-                radius = size.height * 0.62f,
-                center = Offset(size.width * 0.94f, size.height * 0.06f),
-            )
-            drawCircle(
-                color = Color.White.copy(alpha = 0.06f),
-                radius = size.height * 0.40f,
-                center = Offset(size.width * 0.62f, size.height * 1.02f),
-            )
+            val w = size.width
+            val h = size.height
+            // 用相对尺寸绘制，避免不同密度下渐变和曲线被拉出卡片。
+            repeat(18) { index ->
+                val shift = index / 17f
+                val curve = Path().apply {
+                    moveTo(w * (0.30f + shift * 0.36f), -h * 0.03f)
+                    cubicTo(w * 0.62f, h * (0.02f + shift * 0.66f),
+                        w * 0.82f, h * (0.96f - shift * 0.72f), w * 1.08f, h * (0.9f - shift * 1.2f))
+                }
+                drawPath(curve, Color.White.copy(alpha = 0.13f), style = Stroke(width = 0.8.dp.toPx()))
+            }
         }
 
-        Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 18.dp)) {
+        Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    text = "今日支出（元）",
+                    text = "今日支出",
                     color = Color.White.copy(alpha = 0.82f),
                     fontSize = 12.sp,
                 )
@@ -240,6 +240,7 @@ private fun HomeHeader(
                 Box(
                     modifier = Modifier
                         .testTag("toggleAmounts")
+                        .semantics { contentDescription = if (hideAmounts) "显示金额" else "隐藏金额" }
                         .clip(CircleShape)
                         .clickable { onToggleAmounts() }
                         .padding(4.dp),
@@ -252,6 +253,7 @@ private fun HomeHeader(
             Row(verticalAlignment = Alignment.Bottom) {
                 Text(
                     text = "¥",
+                    modifier = Modifier.alignByBaseline(),
                     color = Color.White.copy(alpha = 0.9f),
                     fontSize = 18.sp,
                     fontWeight = FontWeight.Medium,
@@ -259,8 +261,9 @@ private fun HomeHeader(
                 Spacer(Modifier.width(4.dp))
                 Text(
                     text = if (hideAmounts) "****" else Money.format(summary.todayExpenseCents),
+                    modifier = Modifier.alignByBaseline(),
                     color = Color.White,
-                    fontSize = 34.sp,
+                    fontSize = 36.sp,
                     fontWeight = FontWeight.Bold,
                 )
             }
@@ -276,13 +279,15 @@ private fun HomeHeader(
 
             Row {
                 HeaderMetric(
-                    label = "本月支出（元）",
-                    value = if (hideAmounts) "****" else Money.format(summary.monthExpenseCents),
+                    label = "本月支出",
+                    value = if (hideAmounts) "****" else Money.formatWithSymbol(summary.monthExpenseCents),
                     modifier = Modifier.weight(1f),
                 )
+                Box(Modifier.padding(top = 5.dp, end = 18.dp).width(1.dp).height(32.dp)
+                    .background(Color.White.copy(alpha = 0.26f)))
                 HeaderMetric(
-                    label = "本月收入（元）",
-                    value = if (hideAmounts) "****" else Money.format(summary.monthIncomeCents),
+                    label = "本月收入",
+                    value = if (hideAmounts) "****" else Money.formatWithSymbol(summary.monthIncomeCents),
                     modifier = Modifier.weight(1f),
                 )
             }
@@ -293,7 +298,7 @@ private fun HomeHeader(
 @Composable
 private fun HeaderMetric(label: String, value: String, modifier: Modifier = Modifier) {
     Column(modifier = modifier) {
-        Text(text = label, color = Color.White.copy(alpha = 0.78f), fontSize = 11.sp)
+        Text(text = label, color = Color.White.copy(alpha = 0.88f), fontSize = 12.sp)
         Spacer(Modifier.height(3.dp))
         Text(
             text = value,
@@ -305,7 +310,7 @@ private fun HeaderMetric(label: String, value: String, modifier: Modifier = Modi
 }
 
 @Composable
-private fun DayHeader(section: DaySection) {
+private fun DayHeader(section: DaySection, hideAmounts: Boolean) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -320,7 +325,10 @@ private fun DayHeader(section: DaySection) {
         )
         Spacer(Modifier.weight(1f))
         Text(
-            text = "支 ${Money.format(section.expenseCents)} 收 ${Money.format(section.incomeCents)}",
+            text = if (hideAmounts) "${section.items.size} 笔" else listOfNotNull(
+                "支出 ${Money.format(section.expenseCents)}".takeIf { section.expenseCents != 0L },
+                "收入 ${Money.format(section.incomeCents)}".takeIf { section.incomeCents != 0L },
+            ).joinToString("    "),
             fontSize = 11.sp,
             color = TextSub,
         )
@@ -328,15 +336,14 @@ private fun DayHeader(section: DaySection) {
 }
 
 @Composable
-private fun DayCard(section: DaySection, onTxClick: (Tx) -> Unit) {
+private fun DayCard(section: DaySection, hideAmounts: Boolean, onTxClick: (Tx) -> Unit) {
     SoftCard(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(18.dp),
-        elevation = 3.dp,
         contentPadding = PaddingValues(vertical = 2.dp),
     ) {
         section.items.forEachIndexed { index, tx ->
-            TxRow(tx = tx, onClick = { onTxClick(tx) })
+            TxRow(tx, hideAmounts) { onTxClick(tx) }
             if (index != section.items.lastIndex) {
                 Box(
                     modifier = Modifier
@@ -351,7 +358,7 @@ private fun DayCard(section: DaySection, onTxClick: (Tx) -> Unit) {
 }
 
 @Composable
-private fun TxRow(tx: Tx, onClick: () -> Unit = {}) {
+private fun TxRow(tx: Tx, hideAmounts: Boolean, onClick: () -> Unit) {
     val subtitle = buildSubtitle(tx)
     Row(
         modifier = Modifier
@@ -365,7 +372,10 @@ private fun TxRow(tx: Tx, onClick: () -> Unit = {}) {
         Column(modifier = Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    text = tx.categoryName,
+                    text = tx.merchant?.takeIf { it.isNotBlank() } ?: tx.categoryName,
+                    modifier = Modifier.weight(1f, fill = false),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Medium,
                     color = TextMain,
@@ -379,6 +389,7 @@ private fun TxRow(tx: Tx, onClick: () -> Unit = {}) {
                 Spacer(Modifier.height(2.dp))
                 Text(
                     text = subtitle,
+                    overflow = TextOverflow.Ellipsis,
                     fontSize = 11.sp,
                     color = TextSub,
                     maxLines = 1,
@@ -387,7 +398,7 @@ private fun TxRow(tx: Tx, onClick: () -> Unit = {}) {
         }
         Spacer(Modifier.width(8.dp))
         Text(
-            text = if (tx.type == TxType.EXPENSE) {
+            text = if (hideAmounts) "****" else if (tx.type == TxType.EXPENSE) {
                 "-" + Money.format(tx.amountCents)
             } else {
                 "+" + Money.format(tx.amountCents)
@@ -412,14 +423,14 @@ private fun PendingBanner(count: Int, onClick: () -> Unit) {
     ) {
         Box(
             modifier = Modifier
-                .size(22.dp)
-                .clip(CircleShape)
+                .clip(RoundedCornerShape(10.dp))
                 .background(BrandBlue),
             contentAlignment = Alignment.Center,
         ) {
             Text(
                 text = "$count",
-                fontSize = 11.sp,
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                fontSize = 14.sp,
                 fontWeight = FontWeight.Bold,
                 color = Color.White,
             )
@@ -427,19 +438,19 @@ private fun PendingBanner(count: Int, onClick: () -> Unit) {
         Spacer(Modifier.width(10.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = "有 $count 笔待确认",
+                text = "待确认账单",
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Medium,
                 color = BrandBlueDeep,
             )
             Text(
-                text = "从微信/支付宝通知里捕捉到的",
+                text = "核对金额和建议分类后入账",
                 fontSize = 11.sp,
                 color = TextSub,
             )
         }
         Text(
-            text = "去确认",
+            text = "去核对  ›",
             fontSize = 12.sp,
             fontWeight = FontWeight.Medium,
             color = BrandBlue,
@@ -567,15 +578,15 @@ private fun EyeGlyph(color: Color, crossed: Boolean) {
 
 private fun buildSubtitle(tx: Tx): String {
     val time = DateLabels.time(tx.occurredAt, ZoneId.systemDefault())
-    val who = tx.merchant?.takeIf { it.isNotBlank() } ?: tx.accountName
+    val category = tx.categoryName.takeIf { !tx.merchant.isNullOrBlank() }
     val note = tx.note?.takeIf { it.isNotBlank() }
-    return listOfNotNull(time, who, note).joinToString(" · ")
+    return listOfNotNull(category, time, tx.accountName, note).joinToString(" · ")
 }
 
 private fun TxSource.label(): String = when (this) {
     TxSource.MANUAL -> "手动"
-    TxSource.NOTIFICATION -> "通知记账"
-    TxSource.IMPORT -> "账单导入"
+    TxSource.NOTIFICATION -> "自动"
+    TxSource.IMPORT -> "导入"
 }
 /** 通知使用权被关掉时的红色提醒：自动记账此刻是停摆的。 */
 @Composable

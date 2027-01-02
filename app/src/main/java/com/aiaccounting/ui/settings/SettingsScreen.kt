@@ -270,36 +270,44 @@ private fun MainPage(
     onOpenCrashLog: () -> Unit,
 ) {
     PageScaffold(title = "设置", onBack = onBack) {
+        SettingsGroupTitle("记账偏好")
         SettingsCard {
             SettingsRow(
                 title = "自动记账",
-                subtitle = if (pendingCount > 0) "通知捕捉 · 有 $pendingCount 笔待确认" else "通知捕捉 · 收件箱",
+                icon = SettingIcon.AUTO,
+                subtitle = "识别来源、收件箱和运行状态",
+                value = if (pendingCount > 0) "$pendingCount 笔待确认" else null,
                 onClick = onOpenAutoCapture,
             )
-            RowDivider()
+            RowDivider(hasIcon = true)
             SettingsRow(
                 title = "记账分类管理",
-                subtitle = "增删改分类 · 管理商户规则",
+                icon = SettingIcon.CATEGORY,
+                subtitle = "两级分类与已记住的商户规则",
                 onClick = onOpenCategories,
             )
         }
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(18.dp))
+        SettingsGroupTitle("数据与维护")
         SettingsCard {
             SettingsRow(
                 title = "导入数据",
+                icon = SettingIcon.IMPORT,
                 subtitle = "支付宝 / 微信账单 · 备份恢复",
                 onClick = onOpenImport,
             )
-            RowDivider()
+            RowDivider(hasIcon = true)
             SettingsRow(
                 title = "导出数据",
+                icon = SettingIcon.EXPORT,
                 subtitle = "CSV 备份 · 上传云端",
                 onClick = onOpenExport,
             )
-            RowDivider()
+            RowDivider(hasIcon = true)
             SettingsRow(
                 title = "崩溃记录",
-                subtitle = if (crashCount > 0) "$crashCount 条，点开看堆栈" else "暂无崩溃，点开看看",
+                icon = SettingIcon.LOG,
+                subtitle = if (crashCount > 0) "$crashCount 条，点开看堆栈" else "暂无异常记录",
                 value = if (crashCount > 0) "$crashCount" else null,
                 onClick = onOpenCrashLog,
             )
@@ -319,7 +327,7 @@ private fun MainPage(
         Text(
             text = "AI 记账 v$versionName",
             fontSize = 11.sp,
-            color = TextFaint,
+            color = TextSub,
             modifier = Modifier.fillMaxWidth(),
             textAlign = TextAlign.Center,
         )
@@ -818,6 +826,7 @@ private fun SettingsRow(
     title: String,
     subtitle: String,
     value: String? = null,
+    icon: SettingIcon? = null,
     trailingText: String? = null,
     trailingTag: String? = null,
     onTrailingClick: (() -> Unit)? = null,
@@ -831,6 +840,10 @@ private fun SettingsRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
+        if (icon != null) {
+            SettingsIcon(icon)
+            Spacer(Modifier.width(12.dp))
+        }
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = title,
@@ -864,11 +877,17 @@ private fun SettingsRow(
 }
 
 @Composable
-private fun RowDivider() {
+private fun SettingsGroupTitle(text: String) {
+    Text(text, fontSize = 12.sp, color = TextSub, fontWeight = FontWeight.Medium,
+        modifier = Modifier.padding(start = 22.dp, bottom = 8.dp))
+}
+
+@Composable
+private fun RowDivider(hasIcon: Boolean = false) {
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 16.dp)
+            .padding(start = if (hasIcon) 68.dp else 16.dp)
             .height(1.dp)
             .background(HairLine),
     )

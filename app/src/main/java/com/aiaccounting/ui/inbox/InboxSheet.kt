@@ -191,7 +191,15 @@ internal fun CategoryReview(
             .verticalScroll(rememberScrollState())
             .padding(20.dp),
     ) {
-        Text("核对分类", fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = TextMain)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("核对分类", fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = TextMain)
+            Spacer(Modifier.width(12.dp))
+            val parent = categories.firstOrNull { it.id == category?.parentId }
+            Text(
+                listOfNotNull(parent?.name, category?.name).joinToString(" / "),
+                fontSize = 13.sp, fontWeight = FontWeight.Medium, color = BrandBlueDeep,
+            )
+        }
         Spacer(Modifier.height(6.dp))
         Text(
             listOfNotNull(tx.merchant, tx.accountName, Money.formatWithSymbol(tx.amountCents)).joinToString(" · "),
@@ -298,7 +306,7 @@ private fun CircleAction(
 ) {
     Box(
         modifier = Modifier
-            .size(32.dp)
+            .size(36.dp)
             .clip(CircleShape)
             .background(background)
             .clickable { onClick() },

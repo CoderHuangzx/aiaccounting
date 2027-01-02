@@ -39,7 +39,7 @@ fun SoftCard(
     modifier: Modifier = Modifier,
     shape: androidx.compose.ui.graphics.Shape = RoundedCornerShape(22.dp),
     color: Color = CardBg,
-    elevation: Dp = 6.dp,
+    elevation: Dp = 0.dp,
     contentPadding: PaddingValues = PaddingValues(18.dp),
     content: @Composable ColumnScope.() -> Unit,
 ) {
@@ -58,7 +58,13 @@ fun SoftCard(
 fun EmojiBadge(
     emoji: String,
     size: Dp = 42.dp,
-    background: Color = BrandBlueSoft,
+    background: Color = when (emoji) {
+        "🍜", "🥐", "🍚", "🍲", "🍪", "☕", "🛵" -> Color(0xFFFFF1E0)
+        "🛍️", "🎁", "👕", "💄" -> Color(0xFFFFEAF1)
+        "🎮", "🎬", "🏋️", "🎭", "🎲" -> Color(0xFFF0EAFF)
+        "💰", "💵", "💉", "🏠", "🌐", "💊" -> Color(0xFFDEF6EF)
+        else -> BrandBlueSoft
+    },
 ) {
     Box(
         modifier = Modifier

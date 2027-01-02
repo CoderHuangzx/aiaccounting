@@ -50,7 +50,7 @@ fun HomeBottomBar(
         Surface(
             color = Color.White,
             shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp),
-            shadowElevation = 14.dp,
+            shadowElevation = 3.dp,
         ) {
             Row(
                 modifier = Modifier
@@ -90,11 +90,11 @@ fun HomeBottomBar(
                 .align(Alignment.TopCenter)
                 .offset(y = (-26).dp)
                 .size(56.dp)
-                .shadow(14.dp, CircleShape)
+                .shadow(4.dp, CircleShape)
                 .clip(CircleShape)
                 .background(
                     Brush.linearGradient(
-                        colors = listOf(Color(0xFF4C85FF), Color(0xFF2255EE)),
+                        colors = listOf(Color(0xFF497CFF), Color(0xFF1747D3)),
                     ),
                 )
                 .clickable { onAdd() },
