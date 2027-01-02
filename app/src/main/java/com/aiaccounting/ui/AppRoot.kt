@@ -392,7 +392,7 @@ fun AppRoot(
                     }
                     val rows = WeChatBillParser.parse(XlsxReader.readFirstSheet(bytes))
                     require(rows.isNotEmpty()) { "文件里没有解析出任何交易" }
-                    repository.previewBillImport(rows)
+                    repository.previewBillImport(rows, accountName = "微信")
                 }.onSuccess {
                     billSourceName = "微信"
                     billPreview = it

@@ -32,22 +32,11 @@ interface TransactionDao {
     @Query("SELECT * FROM transactions WHERE dedupKey = :key LIMIT 1")
     suspend fun findByDedupKey(key: String): TransactionEntity?
 
-    /** 账单导入时用「金额 + 时间窗」兜底判重，能抓到手动记的、通知记的同金额记录。 */
-    @Query("SELECT * FROM transactions WHERE amountCents = :amount AND occurredAt BETWEEN :from AND :to LIMIT 1")
-    suspend fun findSimilar(amount: Long, from: Long, to: Long): TransactionEntity?
-
-    /**
-     * 跨来源判重：同金额、同时间窗、**自动捕捉来的**记录。
-     *
-     * 同一笔美团订单可能被两条通道各抓一次——通知在扣款时来（商户名是「美团」），
-     * 读屏在用户后来打开订单页时触发（商户名是店铺名或空）。指纹里的商户不同、
-     * 时间也可能差几十分钟，所以单独用「金额 + 时间窗」兜这道底。
-     */
     @Query(
-        "SELECT * FROM transactions WHERE amountCents = :amount " +
-            "AND occurredAt BETWEEN :from AND :to AND source = 'NOTIFICATION' LIMIT 1",
+        "SELECT * FROM transactions WHERE amountCents = :amount AND type = :type " +
+            "AND accountId = :account AND occurredAt BETWEEN :from AND :to ORDER BY occurredAt DESC",
     )
-    suspend fun findAutoDuplicate(amount: Long, from: Long, to: Long): TransactionEntity?
+    suspend fun candidates(amount: Long, type: String, account: Long, from: Long, to: Long): List<TransactionEntity>
 
     @Query("SELECT COUNT(*) FROM transactions")
     suspend fun count(): Int

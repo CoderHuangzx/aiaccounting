@@ -15,6 +15,7 @@ import com.aiaccounting.data.HealthChecks
 import com.aiaccounting.domain.AlipayBillCaptureGate
 import com.aiaccounting.domain.AlipayBillScreenParser
 import com.aiaccounting.domain.OrderScreenParser
+import com.aiaccounting.domain.SmartCategory
 import com.aiaccounting.domain.WeChatPayScreenParser
 import com.aiaccounting.domain.WeChatCaptureGate
 import com.aiaccounting.domain.TxSource
@@ -134,13 +135,14 @@ class OrderAccessibilityService : AccessibilityService() {
 
         // 有订单编号就按编号判重（同一单反复打开不会重复记）；
         // 没有就退回「类型+金额+店铺」。
-        val signature = parsed.orderNo?.let { "no:$it" }
-            ?: "${parsed.kind}|${parsed.amountCents}|${parsed.merchant.orEmpty()}"
+        val signature = parsed.orderNo?.let { "$foregroundPackage|${parsed.kind}|no:$it" }
+            ?: "$foregroundPackage|${parsed.kind}|${parsed.amountCents}|${parsed.merchant.orEmpty()}"
         val now = System.currentTimeMillis()
         val prefs = getSharedPreferences("order_screen", MODE_PRIVATE)
         val lastSignature = prefs.getString(KEY_SIGNATURE, null)
         val lastAt = prefs.getLong(KEY_TIME, 0L)
-        if (signature == lastSignature && now - lastAt < DEDUPE_WINDOW_MS) return
+        val debounce = if (parsed.orderNo != null) DEDUPE_WINDOW_MS else REFRESH_WINDOW_MS
+        if (signature == lastSignature && now - lastAt < debounce) return
         prefs.edit().putString(KEY_SIGNATURE, signature).putLong(KEY_TIME, now).apply()
 
         val repository = (application as AccountingApp).repository
@@ -164,7 +166,10 @@ class OrderAccessibilityService : AccessibilityService() {
                 }
                 val accountId = repository.accountIdByName(accountName)
                     ?: repository.accounts().firstOrNull()?.id
-                val categoryId = repository.resolveCategoryId(parsed.merchant, parsed.type)
+                val categoryId = repository.resolveCategoryId(
+                    parsed.merchant, parsed.type, SmartCategory.product(texts),
+                    if (foregroundPackage == "com.sankuai.meituan.takeoutnew") "美团外卖" else null,
+                )
                 if (accountId != null && categoryId != null) {
                     repository.addCapturedTransaction(
                         type = parsed.type,
@@ -174,6 +179,7 @@ class OrderAccessibilityService : AccessibilityService() {
                         occurredAt = now,
                         merchant = parsed.merchant,
                         note = "读屏：" + parsed.evidence,
+                        orderNo = parsed.orderNo?.let { "$foregroundPackage/$it" },
                         source = TxSource.NOTIFICATION,
                     )
                     // 读到就提醒一次：待确认收件箱有东西了
@@ -229,7 +235,8 @@ class OrderAccessibilityService : AccessibilityService() {
         val prefs = getSharedPreferences("order_screen", MODE_PRIVATE)
         val lastSignature = prefs.getString(KEY_SIGNATURE, null)
         val lastAt = prefs.getLong(KEY_TIME, 0L)
-        if (signature == lastSignature && now - lastAt < DEDUPE_WINDOW_MS) return
+        val debounce = if (parsed.tradeNo != null) DEDUPE_WINDOW_MS else REFRESH_WINDOW_MS
+        if (signature == lastSignature && now - lastAt < debounce) return
         prefs.edit().putString(KEY_SIGNATURE, signature).putLong(KEY_TIME, now).apply()
 
         val repository = (application as AccountingApp).repository
@@ -246,7 +253,7 @@ class OrderAccessibilityService : AccessibilityService() {
                 val accountId = repository.accountIdByName("微信")
                     ?: repository.accounts().firstOrNull()?.id
                 // 收款页是收入、支付页是支出，方向由解析结果决定
-                val categoryId = repository.resolveCategoryId(parsed.merchant, parsed.type)
+                val categoryId = repository.resolveCategoryId(parsed.merchant, parsed.type, SmartCategory.product(texts))
                 if (accountId != null && categoryId != null) {
                     repository.addCapturedTransaction(
                         type = parsed.type,
@@ -283,7 +290,8 @@ class OrderAccessibilityService : AccessibilityService() {
         val prefs = getSharedPreferences("order_screen", MODE_PRIVATE)
         val lastSignature = prefs.getString(KEY_SIGNATURE, null)
         val lastAt = prefs.getLong(KEY_TIME, 0L)
-        if (signature == lastSignature && now - lastAt < DEDUPE_WINDOW_MS) return
+        val debounce = if (bill.occurredAtMillis != null) DEDUPE_WINDOW_MS else REFRESH_WINDOW_MS
+        if (signature == lastSignature && now - lastAt < debounce) return
         prefs.edit().putString(KEY_SIGNATURE, signature).putLong(KEY_TIME, now).apply()
 
         val repository = (application as AccountingApp).repository
@@ -300,7 +308,7 @@ class OrderAccessibilityService : AccessibilityService() {
                 )
                 val accountId = repository.accountIdByName("支付宝")
                     ?: repository.accounts().firstOrNull()?.id
-                val categoryId = repository.resolveCategoryId(bill.merchant, bill.type)
+                val categoryId = repository.resolveCategoryId(bill.merchant, bill.type, SmartCategory.product(texts), bill.categoryHint)
                 if (accountId != null && categoryId != null) {
                     repository.addCapturedTransaction(
                         type = bill.type,
@@ -432,6 +440,7 @@ class OrderAccessibilityService : AccessibilityService() {
         const val KEY_SIGNATURE = "last_signature"
         const val KEY_TIME = "last_time"
         const val DEDUPE_WINDOW_MS = 12 * 60 * 60 * 1000L
+        const val REFRESH_WINDOW_MS = 60_000L
         const val OCR_SETTLE_MS = 500L
         const val MIN_OCR_INTERVAL_MS = 1_200L
         const val OCR_COOLDOWN_MS = 800L

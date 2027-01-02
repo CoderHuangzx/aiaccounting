@@ -82,7 +82,7 @@ fun InboxSheet(
                 text = if (pending.isEmpty()) {
                     "暂时没有捕捉到新的账。去系统设置里开启「通知使用权」，之后微信/支付宝的支付通知会自动进来。"
                 } else {
-                    "共 ${pending.size} 笔从通知里捕捉到的记录，确认后才计入账本。"
+                    "共 ${pending.size} 笔自动识别的记录，请核对金额和建议分类后再确认。"
                 },
                 fontSize = 12.sp,
                 color = TextSub,

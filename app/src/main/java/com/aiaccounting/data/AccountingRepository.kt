@@ -6,7 +6,7 @@ import com.aiaccounting.data.local.CategoryEntity
 import com.aiaccounting.data.local.MerchantRuleEntity
 import com.aiaccounting.data.local.RawCaptureEntity
 import com.aiaccounting.data.local.TransactionEntity
-import com.aiaccounting.domain.AlipayBillParser
+import com.aiaccounting.domain.SmartCategory
 import com.aiaccounting.domain.BillRow
 import com.aiaccounting.domain.BackupCsv
 import com.aiaccounting.domain.DedupKey
@@ -139,14 +139,25 @@ class AccountingRepository(
         )
     }
 
-    /** 优先用学到的规则，其次回落到该类型的默认分类（其他）。 */
-    suspend fun resolveCategoryId(merchant: String?, type: TxType): Long? {
-        val rules = merchantRuleDao.all().map { MerchantMatcher.Rule(it.pattern, it.categoryId) }
-        val matched = MerchantMatcher.bestMatch(rules, merchant)
-        if (matched != null && categoryDao.byKind(type.name).any { it.id == matched }) {
-            return matched
+    /** 用户修正优先。子类不存在时回到对应一级，绝不跨收支方向或跨父类。 */
+    suspend fun resolveCategoryId(
+        merchant: String?,
+        type: TxType,
+        description: String? = null,
+        categoryHint: String? = null,
+    ): Long? {
+        val categories = categoryDao.byKind(type.name)
+        val ids = categories.mapTo(mutableSetOf()) { it.id }
+        val rules = merchantRuleDao.all().filter { it.categoryId in ids }
+            .map { MerchantMatcher.Rule(it.pattern, it.categoryId) }
+        MerchantMatcher.bestMatch(rules, merchant)?.let { return it }
+        val path = SmartCategory.suggest(type, merchant, description, categoryHint)
+        val parent = categories.firstOrNull { it.parentId == null && it.name == path?.parent }
+        if (parent != null) {
+            return categories.firstOrNull { it.parentId == parent.id && it.name == path?.child }?.id ?: parent.id
         }
-        return defaultCategoryId(type)
+        return categories.firstOrNull { it.parentId == null && it.name == "其他" }?.id
+            ?: categories.firstOrNull { it.parentId == null }?.id
     }
 
     suspend fun merchantRuleCount(): Int = merchantRuleDao.count()
@@ -162,21 +173,15 @@ class AccountingRepository(
     /** 先算一遍「能导几笔、重复几笔」，让用户确认后再落库。 */
     suspend fun previewBillImport(
         rows: List<BillRow>,
-        windowMillis: Long = 10 * 60 * 1000,
+        windowMillis: Long = IMPORT_WINDOW_MS,
+        accountName: String = "支付宝",
     ): BillImportPreview {
-        val existingKeys = mutableSetOf<String>()
+        val account = requireNotNull(accountIdByName(accountName)) { "未找到对应账户" }
+        val seen = mutableSetOf<String>()
         val importable = rows.filter { row ->
-            val key = dedupKeyOf(row)
-            val duplicated = when {
-                key != null && transactionDao.findByDedupKey(key) != null -> true
-                else -> transactionDao.findSimilar(
-                    row.amountCents,
-                    row.occurredAt - windowMillis,
-                    row.occurredAt + windowMillis,
-                ) != null
-            }
-            if (!duplicated) existingKeys.add(key ?: "") else Unit
-            !duplicated
+            val key = DedupKey.stable(row.tradeNo, account, row.type)
+            val identity = key ?: listOf(row.type, row.occurredAt, row.amountCents, row.counterparty, row.description).toString()
+            seen.add(identity) && !alreadyImported(row, key, account, windowMillis)
         }
         return BillImportPreview(
             total = rows.size,
@@ -193,15 +198,16 @@ class AccountingRepository(
         if (rows.isEmpty()) return 0
         ensureSeeded()
         val accountId = accountIdByName(accountName)
-            ?: accountDao.all().firstOrNull()?.id
-            ?: return 0
+            ?: error("未找到对应账户")
 
         var inserted = 0
         db.withTransaction {
             rows.forEach { row ->
-                // 商户之前学过分类就直接命中，否则落到「其他」
+                val key = DedupKey.stable(row.tradeNo, accountId, row.type)
+                // 预览期间可能已收到支付通知，写入前再次核对。
+                if (alreadyImported(row, key, accountId, IMPORT_WINDOW_MS)) return@forEach
                 val merchant = row.counterparty ?: row.description
-                val categoryId = resolveCategoryId(merchant, row.type) ?: return@forEach
+                val categoryId = resolveCategoryId(merchant, row.type, row.description, row.categoryHint) ?: return@forEach
                 transactionDao.insert(
                     TransactionEntity(
                         type = row.type.name,
@@ -212,7 +218,7 @@ class AccountingRepository(
                         merchant = merchant,
                         note = row.description?.takeIf { it != row.counterparty },
                         source = TxSource.IMPORT.name,
-                        dedupKey = dedupKeyOf(row),
+                        dedupKey = key,
                         status = "CONFIRMED",
                     ),
                 )
@@ -222,8 +228,20 @@ class AccountingRepository(
         return inserted
     }
 
-    private fun dedupKeyOf(row: BillRow): String? =
-        row.tradeNo?.let { DedupKey.fromChannel(it) }
+    private suspend fun alreadyImported(row: BillRow, key: String?, account: Long, window: Long): Boolean {
+        if (key != null && transactionDao.findByDedupKey(key) != null) return true
+        val near = transactionDao.candidates(
+            row.amountCents, row.type.name, account, row.occurredAt - window, row.occurredAt + window,
+        )
+        return near.any { old ->
+            if (old.source == TxSource.IMPORT.name && key == null) {
+                old.occurredAt == row.occurredAt && old.merchant == (row.counterparty ?: row.description) &&
+                    old.note == row.description?.takeIf { it != row.counterparty }
+            } else {
+                matches(old, key, row.tradeNo, row.counterparty, row.occurredAt, window)
+            }
+        }
+    }
 
     fun observeTransactions(): Flow<List<Tx>> = combine(
         transactionDao.observeAll(),
@@ -456,21 +474,33 @@ class AccountingRepository(
         note: String? = null,
         source: TxSource = TxSource.NOTIFICATION,
         tradeNo: String? = null,
+        orderNo: String? = null,
     ): Long = db.withTransaction {
-        // 通知和 OCR 可能同时到达，判重和插入必须在同一个事务里完成。
-        val key = tradeNo?.let { DedupKey.fromChannel(it) }
-            ?: DedupKey.fallback(amountCents, occurredAt, merchant)
+        val stable = DedupKey.stable(tradeNo, accountId, type)
+            ?: DedupKey.stable(orderNo, accountId, type, order = true)
+        if (stable != null) transactionDao.findByDedupKey(stable)?.let { return@withTransaction it.id }
 
-        transactionDao.findByDedupKey(key)?.let { return@withTransaction it.id }
+        val candidates = transactionDao.candidates(
+            amountCents, type.name, accountId, occurredAt - CROSS_SOURCE_WINDOW_MS, occurredAt + CROSS_SOURCE_WINDOW_MS,
+        )
+        val duplicate = candidates.asSequence().filter { it.source != TxSource.MANUAL.name }
+            .filter { matches(it, stable, tradeNo, merchant, occurredAt, CAPTURE_WINDOW_MS, note) }
+            .minByOrNull { kotlin.math.abs(it.occurredAt - occurredAt) }
+        if (duplicate != null) {
+            // 先到的通知可能只有平台名，后到的详情能补上商户和单号。已确认的内容不自动改写。
+            val richer = duplicate.status == "PENDING" && isGeneric(duplicate.merchant) && !isGeneric(merchant)
+            val upgradeKey = stable != null && duplicate.dedupKey?.startsWith("auto:") == true
+            if (richer || upgradeKey) {
+                transactionDao.update(duplicate.copy(
+                    merchant = if (richer) merchant else duplicate.merchant,
+                    categoryId = if (richer) categoryId else duplicate.categoryId,
+                    dedupKey = if (upgradeKey) stable else duplicate.dedupKey,
+                ))
+            }
+            return@withTransaction duplicate.id
+        }
 
-        // 第二道判重：同一笔订单可能被通知和读屏各抓一次（商户名不同、时间差几十分钟），
-        // 光靠指纹拦不住，这里按「金额 + 2 小时窗 + 自动来源」再兜一次。
-        transactionDao.findAutoDuplicate(
-            amount = amountCents,
-            from = occurredAt - CROSS_SOURCE_WINDOW_MS,
-            to = occurredAt + CROSS_SOURCE_WINDOW_MS,
-        )?.let { return@withTransaction it.id }
-
+        val key = stable ?: DedupKey.fallback(amountCents, occurredAt, merchant)
         transactionDao.insert(
             TransactionEntity(
                 type = type.name,
@@ -494,14 +524,38 @@ class AccountingRepository(
 
     suspend fun pendingList(): List<TransactionEntity> = transactionDao.pending()
 
+    /** 候选已限定金额、收支方向和账户。不同明确商户或同类单号有冲突时绝不合并。 */
+    private fun matches(
+        old: TransactionEntity,
+        key: String?,
+        tradeNo: String?,
+        merchant: String?,
+        occurredAt: Long,
+        window: Long,
+        note: String? = null,
+    ): Boolean {
+        val previous = old.dedupKey.orEmpty()
+        if (key != null) {
+            if (previous.startsWith(key.substringBefore(':') + ":")) return previous == key
+            if (previous.startsWith("ch:") && tradeNo != null) return previous == DedupKey.fromChannel(tradeNo)
+        }
+        val oldName = MerchantMatcher.normalize(old.merchant.orEmpty())
+        val newName = MerchantMatcher.normalize(merchant.orEmpty())
+        if (kotlin.math.abs(occurredAt - old.occurredAt) > window) {
+            // 兼容美团通知先到、稍后打开无店名的订单页。其他消费不能仅凭同额延长到两小时。
+            return (oldName == "美团" && newName.isEmpty() && note?.startsWith("读屏：") == true) ||
+                (newName == "美团" && oldName.isEmpty() && old.note?.startsWith("读屏：") == true)
+        }
+        if (isGeneric(oldName) || isGeneric(newName)) return true
+        return oldName == newName || oldName.substringBefore('(') == newName.substringBefore('(')
+    }
+
+    private fun isGeneric(merchant: String?) = merchant.isNullOrBlank() || merchant in PLATFORM_NAMES
+
     private companion object {
-        /**
-         * 跨来源判重的时间窗。
-         *
-         * 通知和读屏抓到同一笔可能相差几十分钟（取决于用户什么时候点开订单页），
-         * 10 分钟不够用；放太大又会把「同一天两笔同价订单」误合并。
-         * 2 小时是当前取舍——宁可少记一笔重复的，也不要把两笔真账并成一笔。
-         */
+        val PLATFORM_NAMES = PaymentParser.Channel.entries.map { it.label }.toSet() + "微信支付"
+        const val CAPTURE_WINDOW_MS = 90_000L
+        const val IMPORT_WINDOW_MS = 10 * 60_000L
         const val CROSS_SOURCE_WINDOW_MS = 2 * 60 * 60 * 1000L
     }
 

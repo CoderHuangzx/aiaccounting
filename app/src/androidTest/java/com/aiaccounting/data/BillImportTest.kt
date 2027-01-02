@@ -70,7 +70,7 @@ class BillImportTest {
             type = TxType.EXPENSE,
             amountCents = 1200,
             categoryId = 1,
-            accountId = 1,
+            accountId = 2,
             occurredAt = at,
         )
 
@@ -107,6 +107,20 @@ class BillImportTest {
     }
 
     @Test
+    fun 同一文件判重并在提交时复查且不同单号不会互相吞掉() = runBlocking {
+        val a = row(13, 1000, tradeNo = "1111000012345678")
+        val b = a.copy(tradeNo = "2222000012345678")
+        val preview = repository.previewBillImport(listOf(a, a, b))
+        assertEquals(1, preview.duplicates)
+        assertEquals(1, repository.applyBillImport(listOf(a)))
+        assertEquals(1, repository.applyBillImport(preview.importable))
+        assertEquals(0, repository.applyBillImport(listOf(a, b)))
+        assertEquals(2, repository.transactionCount())
+        assertEquals(2, repository.previewBillImport(listOf(a, b), accountName = "微信").importable.size)
+        assertTrue(repository.observeTransactions().first().all { it.categoryName == "饮品" })
+    }
+
+    @Test
     fun 导入的记录来源是账单且已确认() = runBlocking {
         repository.applyBillImport(listOf(row(13, 1200, tradeNo = "T1")))
 
@@ -125,7 +139,8 @@ class BillImportTest {
 
         val txs = repository.observeTransactions().first()
         assertEquals(TxType.INCOME, txs.first().type)
-        assertEquals("其他", txs.first().categoryName)
+        assertEquals("月薪", txs.first().categoryName)
+        assertEquals("工资", txs.first().parentCategoryName)
         assertTrue(txs.first().amountCents == 800000L)
     }
 

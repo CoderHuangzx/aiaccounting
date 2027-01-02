@@ -14,4 +14,5 @@ data class BillRow(
     val description: String?,
     /** 交易单号，用来做去重指纹。 */
     val tradeNo: String?,
+    val categoryHint: String? = null,
 )

@@ -40,6 +40,7 @@ object WeChatBillParser {
         val productCol = columnOf("商品")
         val statusCol = columnOf("当前状态")
         val tradeNoCol = columnOf("交易单号")
+        val categoryCol = columnOf("交易分类", "账单分类", "交易类型")
 
         require(timeCol >= 0 && directionCol >= 0 && amountCol >= 0) {
             "账单表头缺少必需列（交易时间 / 收/支 / 金额）"
@@ -69,6 +70,7 @@ object WeChatBillParser {
                 counterparty = row.getOrNull(counterpartyCol)?.trim()?.takeIf { it.isNotEmpty() && it != "/" },
                 description = row.getOrNull(productCol)?.trim()?.takeIf { it.isNotEmpty() && it != "/" },
                 tradeNo = row.getOrNull(tradeNoCol)?.trim()?.takeIf { it.isNotEmpty() },
+                categoryHint = row.getOrNull(categoryCol)?.trim(),
             )
         }
     }

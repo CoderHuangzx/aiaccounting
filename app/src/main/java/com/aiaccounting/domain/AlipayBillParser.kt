@@ -42,6 +42,7 @@ object AlipayBillParser {
         val counterpartyCol = columnOf("交易对方")
         val descriptionCol = columnOf("商品名称")
         val tradeNoCol = columnOf("交易号")
+        val categoryCol = columnOf("交易分类", "账单分类", "分类")
 
         require(timeCol >= 0 && amountCol >= 0 && directionCol >= 0) {
             "账单表头缺少必需列（时间 / 金额 / 收支）"
@@ -78,6 +79,7 @@ object AlipayBillParser {
                     ?.takeIf { it.isNotEmpty() && it != "/" && it != "-" },
                 description = cell.getOrNull(descriptionCol)?.takeIf { it.isNotEmpty() },
                 tradeNo = cell.getOrNull(tradeNoCol)?.takeIf { it.isNotEmpty() },
+                categoryHint = cell.getOrNull(categoryCol),
             )
         }
     }

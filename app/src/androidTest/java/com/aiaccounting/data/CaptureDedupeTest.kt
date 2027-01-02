@@ -74,7 +74,7 @@ class CaptureDedupeTest {
     @Test
     fun 并发通知和截图只产生同一条待确认() = runBlocking {
         val results = List(8) { index ->
-            async { capture(12500, 1_795_514_540_421L + index, "商家$index") }
+            async { capture(12500, 1_795_514_540_421L + index, if (index % 2 == 0) "微信支付" else "面馆") }
         }.awaitAll()
         assertEquals(1, results.distinct().size)
         assertEquals(1, repository.transactionCount())
@@ -96,6 +96,31 @@ class CaptureDedupeTest {
         capture(350, at, merchant = "微信支付")
         capture(350, at + 15_000, merchant = "只是不想失去您")
         assertEquals(1, repository.transactionCount())
+    }
+
+    @Test
+    fun 同额不同商户方向账户及相隔一小时都保留() = runBlocking {
+        val at = 1_795_514_540_421L
+        capture(1000, at, "早餐店")
+        capture(1000, at + 1000, "咖啡店")
+        capture(1000, at + 60 * 60_000, "早餐店")
+        repository.addCapturedTransaction(TxType.INCOME, 1000, 11, 1, at, "早餐店")
+        repository.addCapturedTransaction(TxType.EXPENSE, 1000, 1, 2, at, "早餐店")
+        assertEquals(5, repository.pendingCount())
+    }
+
+    @Test
+    fun 通知后补全单号且尾号相同的不同订单不合并() = runBlocking {
+        val at = 1_795_514_540_421L
+        val first = capture(1000, at, "微信")
+        suspend fun bill(number: String, time: Long) = repository.addCapturedTransaction(
+            TxType.EXPENSE, 1000, 1, 1, time, "瑞幸", tradeNo = number,
+        )
+        assertEquals(first, bill("1111000012345678", at + 3_000))
+        assertEquals("瑞幸", repository.pendingList().single().merchant)
+        assertEquals(first, bill("1111000012345678", at + 24 * 3600_000L))
+        bill("2222000012345678", at + 6_000)
+        assertEquals(2, repository.pendingCount())
     }
 
     @Test

@@ -106,7 +106,10 @@ class PaymentNotificationService : NotificationListenerService() {
                     ?: repository.accountIdByName("微信")
                     ?: repository.accounts().firstOrNull()?.id
                 // 商户之前学过分类就直接命中
-                val categoryId = repository.resolveCategoryId(parsed.merchant, parsed.type)
+                val categoryId = repository.resolveCategoryId(
+                    parsed.merchant, parsed.type, haystack,
+                    if (packageName == "com.sankuai.meituan.takeoutnew") "美团外卖" else null,
+                )
 
                 if (accountId != null && categoryId != null) {
                     repository.addCapturedTransaction(
