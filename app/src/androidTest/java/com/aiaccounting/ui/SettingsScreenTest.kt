@@ -36,7 +36,9 @@ class SettingsScreenTest {
 
     private var undoRequested = false
 
-    private fun content(rollbackCount: Int? = null) {
+    private var healthOpened = false
+
+    private fun content(rollbackCount: Int? = null, openHealth: Boolean = false) {
         composeRule.setContent {
             AIAccountingTheme {
                 SettingsScreen(
@@ -84,6 +86,8 @@ class SettingsScreenTest {
                     onClearCrashes = {},
                     rollbackCount = rollbackCount,
                     onUndoRestore = { undoRequested = true },
+                    openHealth = openHealth,
+                    onHealthOpened = { healthOpened = true },
                 )
             }
         }
@@ -97,6 +101,14 @@ class SettingsScreenTest {
         composeRule.onNodeWithText("导入数据").assertIsDisplayed()
         composeRule.onNodeWithText("导出数据").assertIsDisplayed()
         composeRule.onNodeWithText("AI 记账 v0.2.2").assertIsDisplayed()
+    }
+
+    @Test
+    fun 点断连通知可以直接进入运行状态() {
+        content(openHealth = true)
+        composeRule.onNodeWithText("运行状态").assertIsDisplayed()
+        composeRule.onNodeWithTag("healthNotification").assertIsDisplayed()
+        assertTrue(healthOpened)
     }
 
     @Test

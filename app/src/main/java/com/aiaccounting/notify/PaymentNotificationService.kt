@@ -9,6 +9,7 @@ import android.service.notification.StatusBarNotification
 import androidx.core.app.NotificationCompat
 import com.aiaccounting.AccountingApp
 import com.aiaccounting.data.AutoSourceSettings
+import com.aiaccounting.data.AutoSource
 import com.aiaccounting.data.HealthChecks
 import com.aiaccounting.domain.PaymentParser
 import com.aiaccounting.domain.TxSource
@@ -142,6 +143,9 @@ class PaymentNotificationService : NotificationListenerService() {
         /** 只向系统请求重新绑定已获授权的服务，避免断连回调循环。 */
         fun reconnectIfNeeded(context: Context) {
             if (HealthChecks.listenerConnected.value || !HealthChecks.notificationListenerEnabled(context)) return
+            if (AutoSourceSettings(context).snapshot().none { (source, enabled) ->
+                    source != AutoSource.ACCESSIBILITY && enabled
+                }) return
             val now = SystemClock.elapsedRealtime()
             if (lastReconnect?.let { now - it < 30_000L } == true) return
             lastReconnect = now

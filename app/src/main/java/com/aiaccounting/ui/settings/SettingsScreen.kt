@@ -25,6 +25,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -112,9 +113,17 @@ fun SettingsScreen(
     onClearCrashes: () -> Unit,
     rollbackCount: Int? = null,
     onUndoRestore: () -> Unit = {},
+    openHealth: Boolean = false,
+    onHealthOpened: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var page by rememberSaveable { mutableStateOf(SettingsPage.MAIN) }
+    LaunchedEffect(openHealth) {
+        if (openHealth) {
+            page = SettingsPage.HEALTH
+            onHealthOpened()
+        }
+    }
 
     fun goBack() {
         if (page == SettingsPage.MAIN) onBack() else page = SettingsPage.MAIN

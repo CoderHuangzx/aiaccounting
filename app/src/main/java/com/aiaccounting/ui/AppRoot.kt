@@ -40,6 +40,7 @@ import com.aiaccounting.ui.backup.RestoreDialog
 import com.aiaccounting.domain.WeChatBillParser
 import com.aiaccounting.domain.XlsxReader
 import com.aiaccounting.notify.PendingNotifier
+import com.aiaccounting.notify.CaptureHealthJob
 import com.aiaccounting.notify.PaymentNotificationService
 import com.aiaccounting.overlay.OverlayAnchorService
 import com.aiaccounting.ui.backup.WebDavSheet
@@ -70,6 +71,8 @@ fun AppRoot(
     onEntryRequestConsumed: () -> Unit = {},
     openInboxOnLaunch: Boolean = false,
     onInboxRequestConsumed: () -> Unit = {},
+    openHealthOnLaunch: Boolean = false,
+    onHealthRequestConsumed: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val repository = (context.applicationContext as AccountingApp).repository
@@ -161,6 +164,15 @@ fun AppRoot(
     // 自动记账的来源开关（每个渠道单独控制）
     val sourceStore = remember { AutoSourceSettings(context) }
     var sourceStates by remember { mutableStateOf(sourceStore.snapshot()) }
+    LaunchedEffect(sourceStates) {
+        withContext(Dispatchers.IO) {
+            CaptureHealthJob.schedule(context)
+            runCatching { CaptureHealthJob.refreshReminder(context) }
+        }
+    }
+    LaunchedEffect(openHealthOnLaunch) {
+        if (openHealthOnLaunch) showSettings = true
+    }
 
     // 运行状态自检：进入设置时重新算一次（权限可能在后台被系统改掉）
     var health by remember {
@@ -177,6 +189,7 @@ fun AppRoot(
         )
     }
     val refreshHealth: () -> Unit = {
+        PaymentNotificationService.reconnectIfNeeded(context)
         scope.launch {
             val lastCapture = runCatching {
                 repository.latestRawCaptures(1).firstOrNull()?.capturedAt
@@ -492,6 +505,8 @@ fun AppRoot(
             pendingCount = pendingTxs.size,
             webDavConfigured = webDavConfig.isConfigured,
             versionName = versionName,
+            openHealth = openHealthOnLaunch,
+            onHealthOpened = onHealthRequestConsumed,
             message = backupMessage,
             onBack = { showSettings = false },
             onExport = {

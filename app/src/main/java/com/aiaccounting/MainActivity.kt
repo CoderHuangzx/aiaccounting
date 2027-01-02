@@ -22,6 +22,7 @@ class MainActivity : ComponentActivity() {
 
     /** 点「待确认」通知进来时置为 true，直接弹收件箱。 */
     private val openInboxRequest = mutableStateOf(false)
+    private val openHealthRequest = mutableStateOf(false)
 
     /** Android 13+ 发通知要运行时权限，第一次进来自动要一次。 */
     private val notificationPermission =
@@ -32,6 +33,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         openEntryRequest.value = intent?.getBooleanExtra(EXTRA_OPEN_ENTRY, false) == true
         openInboxRequest.value = intent?.getBooleanExtra(EXTRA_OPEN_INBOX, false) == true
+        openHealthRequest.value = intent?.getBooleanExtra(EXTRA_OPEN_HEALTH, false) == true
 
         PendingNotifier.ensureChannel(this)
         askNotificationPermissionIfNeeded()
@@ -43,6 +45,11 @@ class MainActivity : ComponentActivity() {
                     onEntryRequestConsumed = { openEntryRequest.value = false },
                     openInboxOnLaunch = openInboxRequest.value,
                     onInboxRequestConsumed = { openInboxRequest.value = false },
+                    openHealthOnLaunch = openHealthRequest.value,
+                    onHealthRequestConsumed = {
+                        openHealthRequest.value = false
+                        intent?.removeExtra(EXTRA_OPEN_HEALTH)
+                    },
                 )
             }
         }
@@ -56,6 +63,9 @@ class MainActivity : ComponentActivity() {
         }
         if (intent.getBooleanExtra(EXTRA_OPEN_INBOX, false)) {
             openInboxRequest.value = true
+        }
+        if (intent.getBooleanExtra(EXTRA_OPEN_HEALTH, false)) {
+            openHealthRequest.value = true
         }
     }
 
@@ -73,5 +83,6 @@ class MainActivity : ComponentActivity() {
     companion object {
         const val EXTRA_OPEN_ENTRY = "open_entry"
         const val EXTRA_OPEN_INBOX = "open_inbox"
+        const val EXTRA_OPEN_HEALTH = "open_health"
     }
 }

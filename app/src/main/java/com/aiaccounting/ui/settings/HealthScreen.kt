@@ -167,8 +167,9 @@ fun HealthContent(
 
         Spacer(Modifier.height(14.dp))
         Text(
-            text = "小提示：小米手机还需要在「应用管理 → AI 记账 → 自启动」里允许自启动，" +
-                "否则划掉后台后可能被彻底清理。",
+            text = "开启自动记账后，系统约每 15 分钟检查一次，省电模式可能延迟。" +
+                "通知监听掉线会尝试重连，无障碍断开需手动重启。" +
+                "小米手机建议允许自启动，强行停止后请重新打开应用。",
             fontSize = 11.sp,
             color = TextFaint,
             lineHeight = 16.sp,

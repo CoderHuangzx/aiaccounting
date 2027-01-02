@@ -7,6 +7,7 @@ import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
 import com.aiaccounting.notify.PaymentNotificationService
+import com.aiaccounting.accessibility.OrderAccessibilityService
 import kotlinx.coroutines.flow.MutableStateFlow
 
 /**
@@ -82,8 +83,11 @@ object HealthChecks {
     }.getOrDefault(false)
 
     /** 无障碍服务是否启用（覆盖安装后系统会自动关掉它）。 */
-    fun accessibilityEnabled(context: Context): Boolean =
-        secureSetting(context, SECURE_ACCESSIBILITY)?.contains(context.packageName) == true
+    fun accessibilityEnabled(context: Context): Boolean {
+        val component = ComponentName(context, OrderAccessibilityService::class.java)
+        return secureSetting(context, SECURE_ACCESSIBILITY)?.split(':')
+            ?.any { ComponentName.unflattenFromString(it) == component } == true
+    }
 
     /** 「显示在其他应用上层」权限。 */
     fun overlayGranted(context: Context): Boolean = Settings.canDrawOverlays(context)
