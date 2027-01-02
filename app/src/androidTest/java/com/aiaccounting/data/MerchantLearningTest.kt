@@ -57,6 +57,29 @@ class MerchantLearningTest {
     }
 
     @Test
+    fun 收件箱改分类时可记住规则且重复确认不改写() = runBlocking {
+        val id = addFoodShop()
+        repository.confirmTransaction(id, 2L, true)
+        repository.confirmTransaction(id, 3L, true)
+        assertEquals(0, repository.pendingCount())
+        assertEquals(2L, repository.observeTransactions().first().single().categoryId)
+        assertEquals(2L, repository.resolveCategoryId("瑞幸咖啡", TxType.EXPENSE))
+        assertEquals(1, db.merchantRuleDao().all().single().hitCount)
+    }
+
+    @Test
+    fun 仅本次改分类或没有具体商户时不记规则() = runBlocking {
+        val id = addFoodShop()
+        repository.confirmTransaction(id, 11L, true)
+        assertEquals(1, repository.pendingCount())
+        repository.confirmTransaction(id, 2L, false)
+        assertEquals(2L, repository.observeTransactions().first().single().categoryId)
+        val generic = repository.addCapturedTransaction(TxType.EXPENSE, 500, 10, 1, 1_700_000_000_000, "微信支付")
+        repository.confirmTransaction(generic, 1L, true)
+        assertEquals(0, repository.merchantRuleCount())
+    }
+
+    @Test
     fun 改分类会记住这个商户() = runBlocking {
         val id = addFoodShop()
         assertEquals(0, repository.merchantRuleCount())

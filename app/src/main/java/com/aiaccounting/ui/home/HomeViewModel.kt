@@ -57,8 +57,8 @@ class HomeViewModel(private val repository: AccountingRepository) : ViewModel() 
     val pending: StateFlow<List<Tx>> = repository.observePending()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
-    fun confirmPending(id: Long) {
-        viewModelScope.launch { repository.confirmTransaction(id) }
+    fun confirmPending(id: Long, categoryId: Long?, rememberMerchant: Boolean) {
+        viewModelScope.launch { repository.confirmTransaction(id, categoryId, rememberMerchant) }
     }
 
     fun ignorePending(id: Long) {

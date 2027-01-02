@@ -88,8 +88,18 @@ class AccountingRepository(
                     }
     }
 
-    suspend fun confirmTransaction(id: Long) =
-        transactionDao.updateStatus(id, "CONFIRMED", now())
+    /** 修改分类与确认同一事务完成，避免连续点击重复学习或覆盖已确认的交易。 */
+    suspend fun confirmTransaction(id: Long, categoryId: Long? = null, rememberMerchant: Boolean = false) =
+        db.withTransaction {
+            val tx = transactionDao.findById(id) ?: return@withTransaction
+            if (tx.status != "PENDING") return@withTransaction
+            val category = categoryId ?: tx.categoryId
+            if (categoryDao.findById(category)?.kind != tx.type) return@withTransaction
+            transactionDao.update(tx.copy(categoryId = category, status = "CONFIRMED", updatedAt = now()))
+            if (category != tx.categoryId && rememberMerchant && !MerchantMatcher.isGeneric(tx.merchant)) {
+                saveMerchantRule(tx.merchant, category)
+            }
+        }
 
     suspend fun ignoreTransaction(id: Long) = transactionDao.deleteById(id)
 
@@ -479,7 +489,8 @@ class AccountingRepository(
             .minByOrNull { kotlin.math.abs(it.occurredAt - occurredAt) }
         if (duplicate != null) {
             // 先到的通知可能只有平台名，后到的详情能补上商户和单号。已确认的内容不自动改写。
-            val richer = duplicate.status == "PENDING" && isGeneric(duplicate.merchant) && !isGeneric(merchant)
+            val richer = duplicate.status == "PENDING" &&
+                MerchantMatcher.isGeneric(duplicate.merchant) && !MerchantMatcher.isGeneric(merchant)
             val upgradeKey = stable != null && duplicate.dedupKey?.startsWith("auto:") == true
             if (richer || upgradeKey) {
                 transactionDao.update(duplicate.copy(
@@ -537,14 +548,10 @@ class AccountingRepository(
             return (oldName == "美团" && newName.isEmpty() && note?.startsWith("读屏：") == true) ||
                 (newName == "美团" && oldName.isEmpty() && old.note?.startsWith("读屏：") == true)
         }
-        if (isGeneric(oldName) || isGeneric(newName)) return true
-        return oldName == newName || oldName.substringBefore('(') == newName.substringBefore('(')
+        return MerchantMatcher.compatible(oldName, newName)
     }
 
-    private fun isGeneric(merchant: String?) = merchant.isNullOrBlank() || merchant in PLATFORM_NAMES
-
     private companion object {
-        val PLATFORM_NAMES = PaymentParser.Channel.entries.map { it.label }.toSet() + "微信支付"
         const val CAPTURE_WINDOW_MS = 90_000L
         const val IMPORT_WINDOW_MS = 10 * 60_000L
         const val CROSS_SOURCE_WINDOW_MS = 2 * 60 * 60 * 1000L

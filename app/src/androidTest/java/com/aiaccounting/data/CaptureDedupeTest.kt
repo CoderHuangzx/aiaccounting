@@ -90,6 +90,16 @@ class CaptureDedupeTest {
     }
 
     @Test
+    fun 同价不同平台或不同分店不能合并() = runBlocking {
+        val at = 1_795_514_540_421L
+        capture(1000, at, "京东")
+        capture(1000, at + 1000, "美团")
+        capture(2000, at, "瑞幸（南门店）")
+        capture(2000, at + 1000, "瑞幸（北门店）")
+        assertEquals(4, repository.pendingCount())
+    }
+
+    @Test
     fun 微信两条同金额通知只记一笔() = runBlocking {
         // 微信扫个人收款码：支付成功通知 + 对方收款通知，金额一样、商户文案不同
         val at = 1_795_514_540_421L

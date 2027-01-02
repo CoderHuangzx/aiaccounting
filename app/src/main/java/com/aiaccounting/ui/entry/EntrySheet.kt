@@ -167,7 +167,7 @@ fun EntryContent(
 
             AmountDisplay(state)
 
-            CategoryGrid(state = state, onCategory = onCategory)
+            CategoryGrid(state.categories, state.categoryId, onCategory)
 
             AccountRow(state = state, onAccount = onAccount)
 
@@ -280,12 +280,12 @@ private fun AmountDisplay(state: EntryUiState) {
 }
 
 @Composable
-private fun CategoryGrid(state: EntryUiState, onCategory: (Long) -> Unit) {
+internal fun CategoryGrid(categories: List<CategoryEntity>, categoryId: Long?, onCategory: (Long) -> Unit) {
     // 两级分类：先选一级，再选子分类；选了子分类就记在子分类上
-    val parents = state.categories.filter { it.parentId == null }
-    val selected = state.categories.firstOrNull { it.id == state.categoryId }
+    val parents = categories.filter { it.parentId == null }
+    val selected = categories.firstOrNull { it.id == categoryId }
     val activeParentId = selected?.parentId ?: selected?.id
-    val children = state.categories.filter { it.parentId != null && it.parentId == activeParentId }
+    val children = categories.filter { it.parentId != null && it.parentId == activeParentId }
 
     Column(
         modifier = Modifier.padding(top = 10.dp),
@@ -326,7 +326,7 @@ private fun CategoryGrid(state: EntryUiState, onCategory: (Long) -> Unit) {
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 children.forEach { child ->
-                    val active = child.id == state.categoryId
+                    val active = child.id == categoryId
                     Column(
                         modifier = Modifier
                             .clip(RoundedCornerShape(12.dp))

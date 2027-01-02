@@ -9,6 +9,24 @@ package com.aiaccounting.domain
  */
 object MerchantMatcher {
 
+    private val platformNames = PaymentParser.Channel.entries.map { it.label }.toSet() + "微信支付"
+
+    fun isGeneric(merchant: String?): Boolean {
+        val name = normalize(merchant.orEmpty())
+        return name.isBlank() || name in platformNames
+    }
+
+    /** 钱包名可以由后到的商户名补全，但京东与美团、同品牌不同分店应分别保留。 */
+    fun compatible(oldName: String, newName: String): Boolean {
+        if (oldName == newName || oldName.isBlank() || newName.isBlank()) return true
+        if (oldName in platformNames && newName in platformNames) {
+            val wallets = setOf("微信", "微信支付", "支付宝", "未知")
+            return oldName in wallets || newName in wallets
+        }
+        if (oldName in platformNames || newName in platformNames) return true
+        return oldName == newName.substringBefore('(') || newName == oldName.substringBefore('(')
+    }
+
     data class Rule(val pattern: String, val categoryId: Long)
 
     /** 归一化：去首尾空格、统一大小写、全角括号转半角、去掉空格。 */

@@ -655,6 +655,7 @@ fun AppRoot(
     if (showInbox) {
         InboxSheet(
             pending = pendingTxs,
+            categories = expenseCategories + incomeCategories,
             onConfirm = homeViewModel::confirmPending,
             onIgnore = homeViewModel::ignorePending,
             onOpenPermission = openNotificationSettings,

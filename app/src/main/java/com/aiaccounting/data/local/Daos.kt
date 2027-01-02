@@ -94,8 +94,6 @@ interface TransactionDao {
     @Query("SELECT * FROM transactions WHERE status = 'PENDING' ORDER BY occurredAt DESC, id DESC")
     suspend fun pending(): List<TransactionEntity>
 
-    @Query("UPDATE transactions SET status = :status, updatedAt = :updatedAt WHERE id = :id")
-    suspend fun updateStatus(id: Long, status: String, updatedAt: Long)
 }
 
 @Dao
