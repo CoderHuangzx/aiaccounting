@@ -7,6 +7,50 @@ import androidx.room.Query
 import androidx.room.Update
 import kotlinx.coroutines.flow.Flow
 
+private const val TX_COLUMNS = "id,type,amountCents,occurredAt,categoryId,accountId,merchant,note,source,dedupKey,status,createdAt,updatedAt"
+private const val RULE_COLUMNS = "id,pattern,categoryId,hitCount,updatedAt"
+
+@Dao
+interface RestoreDao {
+    @Query("SELECT recordCount FROM restore_point WHERE id = 1")
+    fun observeCount(): Flow<Int?>
+
+    @Query("SELECT recordCount FROM restore_point WHERE id = 1")
+    suspend fun savedCount(): Int?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun mark(point: RestorePoint)
+
+    @Query("DELETE FROM restore_point")
+    suspend fun forget()
+
+    @Query("SELECT COUNT(*) FROM restore_transactions")
+    suspend fun count(): Int
+
+    @Query("DELETE FROM restore_transactions")
+    suspend fun clearTransactions()
+
+    @Query("DELETE FROM restore_rules")
+    suspend fun clearRules()
+
+    @Query("INSERT INTO restore_transactions ($TX_COLUMNS) SELECT $TX_COLUMNS FROM transactions")
+    suspend fun saveTransactions()
+
+    @Query("INSERT INTO restore_rules ($RULE_COLUMNS) SELECT $RULE_COLUMNS FROM merchant_rules")
+    suspend fun saveRules()
+
+    @Query("INSERT INTO transactions ($TX_COLUMNS) SELECT $TX_COLUMNS FROM restore_transactions")
+    suspend fun restoreTransactions()
+
+    @Query("INSERT INTO merchant_rules ($RULE_COLUMNS) SELECT $RULE_COLUMNS FROM restore_rules")
+    suspend fun restoreRules()
+
+    @Query("""SELECT COUNT(*) FROM (
+        SELECT categoryId FROM restore_transactions UNION SELECT categoryId FROM restore_rules
+    ) WHERE categoryId NOT IN (SELECT id FROM categories)""")
+    suspend fun missingCategories(): Int
+}
+
 @Dao
 interface TransactionDao {
 

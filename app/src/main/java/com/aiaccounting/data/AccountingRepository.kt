@@ -3,6 +3,7 @@ package com.aiaccounting.data
 import com.aiaccounting.data.local.AccountEntity
 import com.aiaccounting.data.local.AppDatabase
 import com.aiaccounting.data.local.CategoryEntity
+import com.aiaccounting.data.local.RestorePoint
 import com.aiaccounting.data.local.MerchantRuleEntity
 import com.aiaccounting.data.local.RawCaptureEntity
 import com.aiaccounting.data.local.TransactionEntity
@@ -342,37 +343,27 @@ class AccountingRepository(
                     merchant = rule.pattern,
                     categoryName = categories[rule.categoryId]?.name ?: "其他",
                     hitCount = rule.hitCount,
+                    kind = categories[rule.categoryId]?.kind,
+                    parent = categories[rule.categoryId]?.parentId?.let { categories[it]?.name },
                 )
             }
         return DiagnosticsCsv.encodeRules(rows)
     }
 
-    /**
-     * 导入商户规则。按分类名匹配到本机分类，整表替换（规则本来就是学习结果，不需要合并）。
-     * @return 实际写入的条数
-     */
-    suspend fun importRulesCsv(text: String): Int {
-        val rows = runCatching { DiagnosticsCsv.decodeRules(text) }.getOrNull() ?: return 0
-        if (rows.isEmpty()) return 0
-        val categories = categoryDao.all()
-        var imported = 0
-        db.withTransaction {
-            merchantRuleDao.clear()
-            rows.forEach { row ->
-                val category = categories.firstOrNull { it.name == row.categoryName } ?: return@forEach
-                merchantRuleDao.upsert(
-                    MerchantRuleEntity(
-                        pattern = row.merchant,
-                        categoryId = category.id,
-                        hitCount = row.hitCount,
-                        updatedAt = now(),
-                    ),
-                )
-                imported++
+    /** 规则文件是可选附件。缺失、损坏或同名分类无法区分时保留整份本机规则。 */
+    private fun restoreRules(text: String, categories: List<CategoryEntity>): List<MerchantRuleEntity>? =
+        runCatching {
+            val byId = categories.associateBy { it.id }
+            val rows = DiagnosticsCsv.decodeRules(text)
+            require(rows.isNotEmpty() && rows.distinctBy { it.merchant }.size == rows.size)
+            rows.map { row ->
+                val category = categories.single {
+                    it.name == row.categoryName && (row.kind == null ||
+                        (it.kind == row.kind && it.parentId?.let { id -> byId[id]?.name } == row.parent))
+                }
+                MerchantRuleEntity(pattern = row.merchant, categoryId = category.id, hitCount = row.hitCount)
             }
-        }
-        return imported
-    }
+        }.getOrNull()
 
     /** 导出最近的捕捉日志（诊断用，不进自动备份）。 */
     suspend fun exportCapturesCsv(limit: Int = 300): String {
@@ -560,7 +551,9 @@ class AccountingRepository(
     }
 
     /** 导出全部流水为 CSV 文本（用分类名/账户名，换设备也能恢复）。 */
-    suspend fun exportBackupCsv(): String {
+    suspend fun exportBackupCsv(): String = BackupCsv.encode(backupRows())
+
+    suspend fun backupRows(): List<BackupCsv.Row> = db.withTransaction {
         val categories = categoryDao.all().associateBy { it.id }
         val accounts = accountDao.all().associateBy { it.id }
         val rows = transactionDao.all().map { entity ->
@@ -574,51 +567,114 @@ class AccountingRepository(
                 note = entity.note,
                 source = runCatching { TxSource.valueOf(entity.source) }.getOrDefault(TxSource.MANUAL),
                 dedupKey = entity.dedupKey,
+                pending = entity.status == "PENDING",
+                parent = categories[entity.categoryId]?.parentId?.let { categories[it]?.name },
             )
         }
-        return BackupCsv.encode(rows)
+        rows
     }
 
-    /**
-     * 用备份文件覆盖当前流水（原子操作：先清空再写入）。
-     * @return 写入的条数
-     */
-    suspend fun importBackupCsv(text: String): Int {
+    internal data class LedgerState(
+        val transactions: List<TransactionEntity>,
+        val rules: List<MerchantRuleEntity>,
+        val categories: List<CategoryEntity>,
+    )
+
+    private suspend fun ledgerState() = LedgerState(transactionDao.all(), merchantRuleDao.all(), categoryDao.all())
+
+    class RestorePreview internal constructor(
+        internal val incoming: List<TransactionEntity>,
+        internal val current: LedgerState,
+        internal val rules: List<MerchantRuleEntity>?,
+        val legacyNotifications: Int,
+        val fallbackCategories: Int,
+    ) {
+        val currentCount = current.transactions.size
+        val total = incoming.size
+        val pending = incoming.count { it.status == "PENDING" }
+        val ruleCount = rules?.size
+    }
+
+    /** 文件和云端共用同一预览。不写数据库，确认时使用已经核对过的内容。 */
+    suspend fun previewRestore(text: String, rulesCsv: String? = null): RestorePreview {
         val rows = BackupCsv.decode(text)
-        val categories = categoryDao.all()
-        val accounts = accountDao.all()
-
-        fun resolveCategory(name: String, type: TxType): Long? =
-            categories.firstOrNull { it.name == name && it.kind == type.name }?.id
-                ?: categories.firstOrNull { it.name == "其他" && it.kind == type.name }?.id
-                ?: categories.firstOrNull { it.kind == type.name }?.id
-
-        fun resolveAccount(name: String): Long? =
-            accounts.firstOrNull { it.name == name }?.id ?: accounts.firstOrNull()?.id
-
-        db.withTransaction {
-            transactionDao.deleteAll()
-            rows.forEach { row ->
-                val categoryId = resolveCategory(row.category, row.type) ?: return@forEach
-                val accountId = resolveAccount(row.account) ?: return@forEach
-                transactionDao.insert(
-                    TransactionEntity(
-                        type = row.type.name,
-                        amountCents = row.amountCents,
-                        occurredAt = row.occurredAt,
-                        categoryId = categoryId,
-                        accountId = accountId,
-                        merchant = row.merchant,
-                        note = row.note,
-                        source = row.source.name,
-                        dedupKey = row.dedupKey,
-                        status = "CONFIRMED",
-                    ),
-                )
+        require(rows.isNotEmpty()) { "备份没有流水，已保留当前账本" }
+        val current = db.withTransaction { ledgerState() }
+        val categories = current.categories
+        val byId = categories.associateBy { it.id }
+        val accounts = accountDao.all().associateBy { it.name }
+        var fallback = 0
+        val incoming = rows.map { row ->
+            val sameKind = categories.filter { it.kind == row.type.name }
+            val named = sameKind.filter { it.name == row.category }
+            val exact = named.singleOrNull { it.parentId?.let { id -> byId[id]?.name } == row.parent }
+                ?: if (row.parent == null) named.singleOrNull() else null
+            val category = exact ?: run {
+                fallback++
+                sameKind.firstOrNull { it.parentId == null && it.name == row.parent }
+                    ?: sameKind.firstOrNull { it.parentId == null && it.name == "其他" }
+                    ?: error("找不到对应分类，请先检查分类设置")
             }
+            val account = requireNotNull(accounts[row.account]) { "找不到备份中的账户，请先核对备份文件" }
+            TransactionEntity(
+                type = row.type.name, amountCents = row.amountCents, occurredAt = row.occurredAt,
+                categoryId = category.id, accountId = account.id, merchant = row.merchant, note = row.note,
+                source = row.source.name, dedupKey = row.dedupKey,
+                status = if (row.pending) "PENDING" else "CONFIRMED",
+            )
         }
-        return rows.size
+        val rules = rulesCsv?.let { restoreRules(it, categories) }
+        return RestorePreview(incoming, current, rules, rows.count { it.legacyNotification }, fallback)
     }
+
+    fun observeRollbackCount(): Flow<Int?> = db.restoreDao().observeCount()
+
+    suspend fun applyRestore(preview: RestorePreview): Int = db.withTransaction {
+        require(preview.incoming.isNotEmpty()) { "不能用空备份覆盖账本" }
+        check(ledgerState() == preview.current) { "预览后账本或分类已有变化，请重新选择备份" }
+
+        // 副本、覆盖和规则更新同一个事务，任何一步失败都保留原账本与上一次副本。
+        val saved = db.restoreDao()
+        saved.clearTransactions()
+        saved.clearRules()
+        saved.saveTransactions()
+        saved.saveRules()
+        saved.mark(RestorePoint(recordCount = preview.currentCount))
+        transactionDao.deleteAll()
+        preview.incoming.forEach { transactionDao.insert(it) }
+        preview.rules?.let { rules ->
+            merchantRuleDao.clear()
+            rules.forEach { merchantRuleDao.upsert(it) }
+        }
+        preview.total
+    }
+
+    class UndoPreview internal constructor(val count: Int, internal val current: LedgerState) {
+        val currentCount = current.transactions.size
+    }
+
+    suspend fun previewUndo(): UndoPreview = db.withTransaction {
+        val count = checkNotNull(db.restoreDao().savedCount()) { "没有可撤销的恢复" }
+        UndoPreview(count, ledgerState())
+    }
+
+    suspend fun undoRestore(preview: UndoPreview): Int = db.withTransaction {
+        val saved = db.restoreDao()
+        val count = saved.count()
+        check(ledgerState() == preview.current && count == preview.count &&
+            saved.savedCount() == count) { "账本已有变化，请重新检查后再撤销" }
+        check(saved.missingCategories() == 0) { "原分类已删除，无法安全撤销" }
+        transactionDao.deleteAll()
+        merchantRuleDao.clear()
+        saved.restoreTransactions()
+        saved.restoreRules()
+        saved.clearTransactions()
+        saved.clearRules()
+        saved.forget()
+        count
+    }
+
+    suspend fun importBackupCsv(text: String): Int = applyRestore(previewRestore(text))
 
     private fun TransactionEntity.toTx(
         category: CategoryEntity?,

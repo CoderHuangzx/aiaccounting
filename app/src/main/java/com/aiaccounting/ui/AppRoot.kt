@@ -35,6 +35,8 @@ import com.aiaccounting.data.webdav.WebDavClient
 import com.aiaccounting.data.webdav.WebDavConfig
 import com.aiaccounting.data.webdav.WebDavSettingsStore
 import com.aiaccounting.domain.AlipayBillParser
+import com.aiaccounting.domain.BackupCsv
+import com.aiaccounting.ui.backup.RestoreDialog
 import com.aiaccounting.domain.WeChatBillParser
 import com.aiaccounting.domain.XlsxReader
 import com.aiaccounting.notify.PendingNotifier
@@ -90,6 +92,10 @@ fun AppRoot(
     var showCaptureLog by remember { mutableStateOf(false) }
     var captures by remember { mutableStateOf<List<com.aiaccounting.data.local.RawCaptureEntity>>(emptyList()) }
     var backupMessage by remember { mutableStateOf<String?>(null) }
+    var restorePreview by remember { mutableStateOf<AccountingRepository.RestorePreview?>(null) }
+    var undoPreview by remember { mutableStateOf<AccountingRepository.UndoPreview?>(null) }
+    val rollbackCount by remember(repository) { repository.observeRollbackCount() }
+        .collectAsStateWithLifecycle(initialValue = null)
     var billPreview by remember { mutableStateOf<AccountingRepository.BillImportPreview?>(null) }
     var billSourceName by remember { mutableStateOf("支付宝") }
     val scope = rememberCoroutineScope()
@@ -233,14 +239,13 @@ fun AppRoot(
                 if (!automatic) webDavBusy = true
                 runCatching {
                     withContext(Dispatchers.IO) {
-                        // 自动备份的安全阀：本地一条记录都没有时不覆盖云端，
-                        // 避免一次数据丢失把云端那份好备份也冲掉。
-                        if (automatic && repository.transactionCount() == 0) {
-                            return@withContext -1
+                        val rows = repository.backupRows()
+                        if (rows.isEmpty()) {
+                            if (automatic) return@withContext -1
+                            error("本机账本为空，已保留云端备份")
                         }
                         val client = WebDavClient(config)
-                        val csv = repository.exportBackupCsv()
-                        client.upload(csv)
+                        client.upload(BackupCsv.encode(rows))
                         // 规则和捕捉日志是小文件，跟着账本一起传
                         runCatching { client.uploadRules(repository.exportRulesCsv()) }
                         if (config.backupCaptures) {
@@ -250,7 +255,7 @@ fun AppRoot(
                                 )
                             }
                         }
-                        csv.lineSequence().count { it.isNotBlank() } - 1
+                        rows.size
                     }
                 }.onSuccess { count ->
                     if (count < 0) return@onSuccess   // 本地为空，已跳过
@@ -275,12 +280,10 @@ fun AppRoot(
                     withContext(Dispatchers.IO) {
                         val client = WebDavClient(config)
                         val text = client.download() ?: error("云端还没有备份文件")
-                        val count = repository.importBackupCsv(text)
-                        // 规则跟着恢复；失败不影响账本
-                        runCatching { client.downloadRules()?.let { repository.importRulesCsv(it) } }
-                        count
+                        val rules = runCatching { client.downloadRules() }.getOrNull()
+                        repository.previewRestore(text, rules)
                     }
-                }.onSuccess { count -> backupMessage = "已从云端恢复 $count 条记录" }
+                }.onSuccess { restorePreview = it }
                     .onFailure { error -> backupMessage = error.message ?: "恢复失败" }
                 webDavBusy = false
             }
@@ -319,16 +322,12 @@ fun AppRoot(
         if (uri != null) {
             scope.launch {
                 runCatching {
-                    val text = withContext(Dispatchers.IO) {
-                        context.contentResolver.openInputStream(uri)?.bufferedReader()?.readText()
+                    withContext(Dispatchers.IO) {
+                        val text = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
                             ?: error("无法读取文件")
+                        repository.previewRestore(text)
                     }
-                    val count = repository.importBackupCsv(text)
-                    "已恢复 $count 条记录"
-                }.onSuccess {
-                    backupMessage = it
-                    autoBackupIfNeeded()
-                }
+                }.onSuccess { restorePreview = it }
                     .onFailure { backupMessage = "导入失败：${it.message}" }
             }
         }
@@ -524,6 +523,14 @@ fun AppRoot(
             },
             onUploadCloud = { uploadToCloud(false) },
             onDownloadCloud = downloadFromCloud,
+            rollbackCount = rollbackCount,
+            onUndoRestore = {
+                scope.launch {
+                    runCatching { repository.previewUndo() }
+                        .onSuccess { undoPreview = it }
+                        .onFailure { backupMessage = it.message ?: "无法读取本机副本" }
+                }
+            },
             onExportDiagnostics = {
                 backupMessage = null
                 diagnosticsLauncher.launch("AI记账诊断-${LocalDate.now()}.csv")
@@ -637,6 +644,52 @@ fun AppRoot(
             onIgnore = homeViewModel::ignorePending,
             onOpenPermission = openNotificationSettings,
             onDismiss = { showInbox = false },
+        )
+    }
+
+    restorePreview?.let { preview ->
+        RestoreDialog(
+            title = "恢复前核对",
+            message = buildString {
+                appendLine("将用 ${preview.total} 笔流水覆盖当前 ${preview.currentCount} 笔。")
+                appendLine("已确认 ${preview.total - preview.pending} 笔，待确认 ${preview.pending} 笔。")
+                if (preview.legacyNotifications > 0) {
+                    appendLine("旧备份缺少确认状态，${preview.legacyNotifications} 笔通知记录会放入待确认。")
+                }
+                if (preview.fallbackCategories > 0) {
+                    appendLine("${preview.fallbackCategories} 笔找不到原分类，会改用一级分类或「其他」。")
+                }
+                appendLine(preview.ruleCount?.let { "将替换为云端的 $it 条商户规则。" } ?: "保留本机商户规则。")
+                append("仅保留本次恢复前的副本，可在「导入数据」撤销。")
+            },
+            confirmText = "确认恢复",
+            onDismiss = { restorePreview = null },
+            onConfirm = {
+                restorePreview = null
+                scope.launch {
+                    runCatching { repository.applyRestore(preview) }
+                        .onSuccess { backupMessage = "已恢复 $it 笔，含 ${preview.pending} 笔待确认" }
+                        .onFailure { backupMessage = it.message ?: "恢复失败" }
+                }
+            },
+        )
+    }
+
+    undoPreview?.let { preview ->
+        RestoreDialog(
+            title = "撤销上次恢复？",
+            message = "将用副本中的 ${preview.count} 笔流水和商户规则覆盖当前 ${preview.currentCount} 笔。" +
+                "恢复后新增或编辑的记录会丢失，建议先导出当前账本。撤销后副本会被删除。",
+            confirmText = "确认撤销",
+            onDismiss = { undoPreview = null },
+            onConfirm = {
+                undoPreview = null
+                scope.launch {
+                    runCatching { repository.undoRestore(preview) }
+                        .onSuccess { backupMessage = "已撤销恢复，当前共 $it 笔" }
+                        .onFailure { backupMessage = it.message ?: "撤销失败" }
+                }
+            },
         )
     }
 

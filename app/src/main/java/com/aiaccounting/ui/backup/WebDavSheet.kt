@@ -174,7 +174,7 @@ fun WebDavSheet(
                 Column(modifier = Modifier.weight(1f)) {
                     Text(text = "自动备份", fontSize = 14.sp, color = TextMain, fontWeight = FontWeight.Medium)
                     Text(
-                        text = "每次保存、删除或恢复后自动上传一份",
+                        text = "保存或删除后自动上传，空账本不会覆盖云端",
                         fontSize = 11.sp,
                         color = TextFaint,
                     )

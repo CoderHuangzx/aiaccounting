@@ -34,7 +34,9 @@ class SettingsScreenTest {
     private var allSourcesToggled: Boolean? = null
     private var addedCategory: Triple<String, String, com.aiaccounting.domain.TxType>? = null
 
-    private fun content() {
+    private var undoRequested = false
+
+    private fun content(rollbackCount: Int? = null) {
         composeRule.setContent {
             AIAccountingTheme {
                 SettingsScreen(
@@ -79,7 +81,10 @@ class SettingsScreenTest {
                     onOpenCrash = {},
                     onCloseCrashDetail = {},
                     onCopyCrash = {},
-                    onClearCrashes = {},                )
+                    onClearCrashes = {},
+                    rollbackCount = rollbackCount,
+                    onUndoRestore = { undoRequested = true },
+                )
             }
         }
     }
@@ -92,6 +97,14 @@ class SettingsScreenTest {
         composeRule.onNodeWithText("导入数据").assertIsDisplayed()
         composeRule.onNodeWithText("导出数据").assertIsDisplayed()
         composeRule.onNodeWithText("AI 记账 v0.2.2").assertIsDisplayed()
+    }
+
+    @Test
+    fun 本机有副本时可请求撤销恢复() {
+        content(rollbackCount = 8)
+        composeRule.onNodeWithText("导入数据").performClick()
+        composeRule.onNodeWithText("撤销上次恢复").performClick()
+        assertTrue(undoRequested)
     }
 
     @Test

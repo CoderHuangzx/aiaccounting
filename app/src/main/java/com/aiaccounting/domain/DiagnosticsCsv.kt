@@ -17,7 +17,13 @@ object DiagnosticsCsv {
 
     private val TIME: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
 
-    data class RuleRow(val merchant: String, val categoryName: String, val hitCount: Int)
+    data class RuleRow(
+        val merchant: String,
+        val categoryName: String,
+        val hitCount: Int,
+        val kind: String? = null,
+        val parent: String? = null,
+    )
 
     data class CaptureRow(
         val capturedAt: Long,
@@ -29,13 +35,15 @@ object DiagnosticsCsv {
         val reason: String?,
     )
 
-    private val RULE_HEADER = listOf("商户", "分类", "命中次数")
+    private val RULE_HEADER = listOf("商户", "分类", "命中次数", "收支类型", "一级分类")
     private val CAPTURE_HEADER = listOf("时间", "应用", "包名", "标题", "正文", "已解析", "原因")
 
     fun encodeRules(rows: List<RuleRow>): String = buildString {
         appendLine(CsvCodec.encodeRow(RULE_HEADER))
         rows.forEach { row ->
-            appendLine(CsvCodec.encodeRow(listOf(row.merchant, row.categoryName, row.hitCount.toString())))
+            appendLine(CsvCodec.encodeRow(listOf(
+                row.merchant, row.categoryName, row.hitCount.toString(), row.kind.orEmpty(), row.parent.orEmpty(),
+            )))
         }
     }
 
@@ -43,17 +51,20 @@ object DiagnosticsCsv {
         val records = CsvCodec.parseNonBlank(text)
         if (records.isEmpty()) return emptyList()
         val header = records.first().map { it.trim() }
-        require(header.firstOrNull() == RULE_HEADER.first()) {
+        require(header == RULE_HEADER || header == RULE_HEADER.take(3)) {
             "这不是商户规则文件：表头应为「商户,分类,命中次数」"
         }
-        return records.drop(1).mapNotNull { cells ->
+        return records.drop(1).map { cells ->
+            require(cells.size == header.size)
             val merchant = cells.getOrNull(0)?.trim().orEmpty()
             val category = cells.getOrNull(1)?.trim().orEmpty()
-            if (merchant.isEmpty() || category.isEmpty()) return@mapNotNull null
+            require(merchant.isNotEmpty() && category.isNotEmpty())
             RuleRow(
                 merchant = merchant,
                 categoryName = category,
-                hitCount = cells.getOrNull(2)?.trim()?.toIntOrNull() ?: 1,
+                hitCount = cells[2].trim().toInt().also { require(it >= 0) },
+                kind = cells.getOrNull(3)?.takeIf { it.isNotBlank() },
+                parent = cells.getOrNull(4)?.takeIf { it.isNotBlank() },
             )
         }
     }

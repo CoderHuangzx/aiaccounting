@@ -16,9 +16,10 @@ import java.time.format.DateTimeFormatter
  */
 object BackupCsv {
 
-    const val HEADER = "日期,类型,金额,分类,账户,商户,备注,来源,指纹"
+    const val HEADER = "日期,类型,金额,分类,账户,商户,备注,来源,指纹,状态,一级分类"
 
-    private val DATE_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
+    private val DATE_FORMAT = DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm[:ss[.SSS]]")
+        .withResolverStyle(java.time.format.ResolverStyle.STRICT)
 
     /** 一行备份数据。 */
     data class Row(
@@ -31,6 +32,9 @@ object BackupCsv {
         val note: String?,
         val source: TxSource,
         val dedupKey: String?,
+        val pending: Boolean = false,
+        val parent: String? = null,
+        val legacyNotification: Boolean = false,
     )
 
     fun encode(rows: List<Row>, zone: ZoneId = ZoneId.systemDefault()): String = buildString {
@@ -54,6 +58,8 @@ object BackupCsv {
                     TxSource.IMPORT -> "导入"
                 },
                 row.dedupKey.orEmpty(),
+                if (row.pending) "待确认" else "已确认",
+                row.parent.orEmpty(),
             )
             appendLine(CsvCodec.encodeRow(cells))
         }
@@ -68,14 +74,27 @@ object BackupCsv {
             .mapIndexed { index, cells -> index + 1 to cells }
         if (records.isEmpty()) return emptyList()
 
-        val headerCells = records.first().second
-        if (headerCells.firstOrNull()?.trim()?.removePrefix("\uFEFF") != "日期") {
-            throw IllegalArgumentException("不是有效的备份文件：缺少表头")
+        val headerCells = records.first().second.map { it.trim().removePrefix("\uFEFF") }
+        val expected = HEADER.split(',')
+        require(headerCells.size in 5..expected.size && headerCells == expected.take(headerCells.size)) {
+            "不是有效的备份文件，请检查表头"
         }
 
         return records.drop(1).map { (lineNo, cells) ->
-            if (cells.size < 5) throw IllegalArgumentException("第 $lineNo 行列数不足")
+            require(cells.size == headerCells.size) { "第 $lineNo 行列数与表头不符" }
             runCatching {
+                val source = when (cells.getOrNull(7)?.trim()) {
+                    "通知", "NOTIFICATION" -> TxSource.NOTIFICATION
+                    "导入", "IMPORT" -> TxSource.IMPORT
+                    null, "", "手动", "MANUAL" -> TxSource.MANUAL
+                    else -> error("未知来源")
+                }
+                val pending = when (cells.getOrNull(9)?.trim()) {
+                    "待确认", "PENDING" -> true
+                    "已确认", "CONFIRMED" -> false
+                    null -> source == TxSource.NOTIFICATION
+                    else -> error("未知确认状态")
+                }
                 Row(
                     occurredAt = LocalDateTime.parse(cells[0].trim(), DATE_FORMAT)
                         .atZone(zone).toInstant().toEpochMilli(),
@@ -89,12 +108,11 @@ object BackupCsv {
                     account = cells[4].trim().ifBlank { "现金" },
                     merchant = cells.getOrNull(5)?.trim()?.takeIf { it.isNotEmpty() },
                     note = cells.getOrNull(6)?.trim()?.takeIf { it.isNotEmpty() },
-                    source = when (cells.getOrNull(7)?.trim()) {
-                        "通知", "NOTIFICATION" -> TxSource.NOTIFICATION
-                        "导入", "IMPORT" -> TxSource.IMPORT
-                        else -> TxSource.MANUAL
-                    },
+                    source = source,
                     dedupKey = cells.getOrNull(8)?.trim()?.takeIf { it.isNotEmpty() },
+                    pending = pending,
+                    parent = cells.getOrNull(10)?.trim()?.takeIf { it.isNotEmpty() },
+                    legacyNotification = cells.size < 10 && source == TxSource.NOTIFICATION,
                 )
             }.getOrElse { error ->
                 throw IllegalArgumentException("第 $lineNo 行解析失败：${error.message}")
@@ -103,7 +121,7 @@ object BackupCsv {
     }
 
     private fun parseAmount(raw: String): Long {
-        val value = raw.toDoubleOrNull() ?: throw IllegalArgumentException("金额格式不对：$raw")
-        return Math.round(value * 100)
+        require(Regex("""\d{1,17}(?:\.\d{1,2})?""").matches(raw)) { "金额格式不对" }
+        return raw.toBigDecimal().movePointRight(2).longValueExact().also { require(it > 0) { "金额必须大于零" } }
     }
 }

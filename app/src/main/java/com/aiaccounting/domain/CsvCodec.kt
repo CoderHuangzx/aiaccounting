@@ -57,6 +57,7 @@ object CsvCodec {
             }
             index++
         }
+        require(!inQuotes) { "CSV 引号未闭合，文件可能不完整" }
         if (cell.isNotEmpty() || row.isNotEmpty()) flushRow()
         return records
     }

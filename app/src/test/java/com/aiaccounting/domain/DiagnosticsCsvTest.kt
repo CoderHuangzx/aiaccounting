@@ -16,6 +16,7 @@ class DiagnosticsCsvTest {
         val rows = listOf(
             DiagnosticsCsv.RuleRow("瑞幸咖啡", "餐饮", 5),
             DiagnosticsCsv.RuleRow("starbucks", "餐饮", 2),
+            DiagnosticsCsv.RuleRow("奶茶", "饮品", 8, "EXPENSE", "餐饮"),
         )
         val csv = DiagnosticsCsv.encodeRules(rows)
         assertTrue("应有中文表头", csv.startsWith("商户,分类,命中次数"))
@@ -38,6 +39,8 @@ class DiagnosticsCsvTest {
 
     @Test
     fun `空规则文件返回空列表`() {
+        assertEquals(listOf(DiagnosticsCsv.RuleRow("餐厅", "餐饮", 3)),
+            DiagnosticsCsv.decodeRules("商户,分类,命中次数\n餐厅,餐饮,3"))
         assertTrue(DiagnosticsCsv.decodeRules("").isEmpty())
         assertTrue(DiagnosticsCsv.decodeRules("商户,分类,命中次数\n").isEmpty())
     }

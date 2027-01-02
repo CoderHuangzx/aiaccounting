@@ -15,8 +15,11 @@ import com.aiaccounting.data.SeedData
         TransactionEntity::class,
         RawCaptureEntity::class,
         MerchantRuleEntity::class,
+        SavedTransaction::class,
+        SavedRule::class,
+        RestorePoint::class,
     ],
-    version = 6,
+    version = 7,
     exportSchema = true,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -31,8 +34,29 @@ abstract class AppDatabase : RoomDatabase() {
 
     abstract fun merchantRuleDao(): MerchantRuleDao
 
+    abstract fun restoreDao(): RestoreDao
+
     companion object {
         private const val NAME = "aiaccounting.db"
+
+        /** 仅新增恢复副本表，已有流水、分类与规则原样保留。 */
+        internal val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE restore_point (id INTEGER NOT NULL PRIMARY KEY, recordCount INTEGER NOT NULL)")
+                db.execSQL(
+                    """CREATE TABLE IF NOT EXISTS restore_transactions (
+                       id INTEGER NOT NULL PRIMARY KEY, type TEXT NOT NULL, amountCents INTEGER NOT NULL,
+                       occurredAt INTEGER NOT NULL, categoryId INTEGER NOT NULL, accountId INTEGER NOT NULL,
+                       merchant TEXT, note TEXT, source TEXT NOT NULL, dedupKey TEXT, status TEXT NOT NULL,
+                       createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL)""",
+                )
+                db.execSQL(
+                    """CREATE TABLE IF NOT EXISTS restore_rules (
+                       id INTEGER NOT NULL PRIMARY KEY, pattern TEXT NOT NULL, categoryId INTEGER NOT NULL,
+                       hitCount INTEGER NOT NULL, updatedAt INTEGER NOT NULL)""",
+                )
+            }
+        }
 
         /** v1 → v2：新增通知原文留档表。老数据原样保留。 */
         private val MIGRATION_1_2 = object : Migration(1, 2) {
@@ -160,7 +184,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     NAME,
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
                     .build()
                     .also { instance = it }
             }

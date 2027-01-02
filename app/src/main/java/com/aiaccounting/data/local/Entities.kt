@@ -1,8 +1,10 @@
 package com.aiaccounting.data.local
 
 import androidx.room.Entity
+import androidx.room.Embedded
 import androidx.room.Index
 import androidx.room.PrimaryKey
+import androidx.room.RoomWarnings
 
 @Entity(tableName = "accounts")
 data class AccountEntity(
@@ -85,5 +87,19 @@ data class MerchantRuleEntity(
     val hitCount: Int = 1,
     val updatedAt: Long = System.currentTimeMillis(),
 )
+
+/** 单次恢复前的本机副本，独立于流水表，不参与查询、报表和导出。 */
+// 只整表复制，不需要业务索引。原始 id 作为普通主键，恢复时不会自动重新分配。
+@Suppress(RoomWarnings.INDEX_FROM_EMBEDDED_ENTITY_IS_DROPPED, RoomWarnings.PRIMARY_KEY_FROM_EMBEDDED_IS_DROPPED)
+@Entity(tableName = "restore_transactions", primaryKeys = ["id"])
+data class SavedTransaction(@Embedded val original: TransactionEntity)
+
+@Suppress(RoomWarnings.INDEX_FROM_EMBEDDED_ENTITY_IS_DROPPED, RoomWarnings.PRIMARY_KEY_FROM_EMBEDDED_IS_DROPPED)
+@Entity(tableName = "restore_rules", primaryKeys = ["id"])
+data class SavedRule(@Embedded val original: MerchantRuleEntity)
+
+/** 空账本也可以作为撤销目标。 */
+@Entity(tableName = "restore_point")
+data class RestorePoint(@PrimaryKey val id: Int = 1, val recordCount: Int)
 
 

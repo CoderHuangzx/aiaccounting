@@ -110,6 +110,8 @@ fun SettingsScreen(
     onCloseCrashDetail: () -> Unit,
     onCopyCrash: (String) -> Unit,
     onClearCrashes: () -> Unit,
+    rollbackCount: Int? = null,
+    onUndoRestore: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var page by rememberSaveable { mutableStateOf(SettingsPage.MAIN) }
@@ -200,6 +202,8 @@ fun SettingsScreen(
                 onImportWeChat = onImportWeChat,
                 onImportBackup = onImportBackup,
                 onDownloadCloud = onDownloadCloud,
+                rollbackCount = rollbackCount,
+                onUndoRestore = onUndoRestore,
                 onOpenTutorial = { page = it },
             )
 
@@ -233,7 +237,7 @@ fun SettingsScreen(
             SettingsPage.TUTORIAL_OTHER -> TutorialPage(
                 title = "其他平台 / 备份恢复",
                 steps = OTHER_STEPS,
-                tip = "恢复备份会覆盖当前全部记录，建议先导出一次做保险。",
+                tip = "先预览笔数和待确认状态。确认后会覆盖账本，保留一份恢复前的本机副本。",
                 onBack = ::goBack,
                 onPickFile = onImportBackup,
             )
@@ -479,6 +483,8 @@ private fun ImportPage(
     onImportWeChat: () -> Unit,
     onImportBackup: () -> Unit,
     onDownloadCloud: () -> Unit,
+    rollbackCount: Int?,
+    onUndoRestore: () -> Unit,
     onOpenTutorial: (SettingsPage) -> Unit,
 ) {
     PageScaffold(title = "导入数据", onBack = onBack) {
@@ -507,7 +513,7 @@ private fun ImportPage(
         SettingsCard {
             SettingsRow(
                 title = "恢复备份文件",
-                subtitle = "选本 App 导出的 CSV，覆盖恢复全部记录",
+                subtitle = "选择本应用导出的 CSV，先预览再恢复",
                 trailingText = "说明",
                 onTrailingClick = { onOpenTutorial(SettingsPage.TUTORIAL_OTHER) },
                 onClick = onImportBackup,
@@ -520,11 +526,19 @@ private fun ImportPage(
                     if (webDavConfigured) onDownloadCloud()
                 },
             )
+            if (rollbackCount != null) {
+                RowDivider()
+                SettingsRow(
+                    title = "撤销上次恢复",
+                    subtitle = "恢复前的本机副本包含 $rollbackCount 笔流水和当时的商户规则",
+                    onClick = onUndoRestore,
+                )
+            }
         }
 
         Spacer(Modifier.height(12.dp))
         Text(
-            text = "账单导入会先给预览：解析多少笔、几笔重复；确认后才写入，重复的自动跳过。",
+            text = "导入微信或支付宝账单会跳过重复记录。恢复备份会覆盖当前账本，确认前请核对预览。",
             fontSize = 11.sp,
             color = TextFaint,
             lineHeight = 16.sp,
